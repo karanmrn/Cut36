@@ -18,7 +18,7 @@ const opt = (k, d = null) => { const i = args.indexOf('--' + k); return i >= 0 ?
 if (!id) { console.error('usage: node scripts/rerender-shots.js <project id> --shots s9 [--patch file.mjs] [--out dir] [--size 1080]'); process.exit(2); }
 const p = loadProject(id); if (!p) { console.error('no such project', id); process.exit(1); }
 const run = ensureRun(p); const x = run.x;
-if (opt('patch')) { const mod = await import(pathToFileURL(path.resolve(opt('patch'))).href); await mod.default(x, p); }
+if (opt('patch')) { const mod = await import(pathToFileURL(path.resolve(opt('patch'))).href); await mod.default(x, p, run); }
 if (opt('size') === '1080') { run.dims.W = 1080; run.dims.H = 1920; }
 const first = Object.values(x.files || {}).find((f) => f && fs.existsSync(f));
 if (first) { const m = await probe(first); if (m.fps >= 20 && m.fps <= 60) run.dims.fps = Math.round(m.fps); if (opt('size') !== '1080' && m.width) { run.dims.W = m.width; run.dims.H = m.height; } }
