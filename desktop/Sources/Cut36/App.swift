@@ -185,6 +185,7 @@ struct Workspace: View {
                                 Divider()
                                 Text(film.reference.recipe).font(.title3).textSelection(.enabled)
                                 Button("Open reference player") { composer.desk = .director }
+                                DeliveryView(film: film).id(film.id)
                             } else {
                                 Text("Choose a saved brief to see its edit notes, or find a reference with the director.")
                                 Button("Open director") { composer.desk = .director }
@@ -223,6 +224,7 @@ struct Workspace: View {
                             }
                         }.fixedSize()
                         Spacer()
+                        Button("Finish & share") { composer.desk = .editor }
                         Button("Revise brief") { composer.startRevision(film); studio.currentID = nil }
                             .buttonStyle(.borderedProminent)
                     }.padding(16)
