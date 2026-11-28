@@ -1,5 +1,4 @@
 import AppKit
-import AVKit
 import SwiftUI
 import WebKit
 
@@ -9,7 +8,17 @@ final class FilmService: ObservableObject {
     @Published var connected = false
     @Published var busy = false
     @Published var status = ""
+    @Published private(set) var keySet = ProcessInfo.processInfo.environment["FAL_KEY"]?.isEmpty == false
     private var server: Process?
+    private var control: FileHandle?
+
+    func setKey(_ text: String) throws {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, key.count < 4096, !key.contains(where: { $0.isNewline }),
+              let control, server?.isRunning == true else { throw StudioFailure.key }
+        try control.write(contentsOf: Data((key + "\n").utf8))
+        keySet = true
+    }
 
     private var environment: [String: String] {
         var env = ProcessInfo.processInfo.environment
@@ -66,20 +75,13 @@ final class FilmService: ObservableObject {
         throw StudioFailure.setup
     }
 
-    func connect(_ key: String) async {
-        guard !busy else { return }
+    func connect() async {
+        guard !busy, !connected else { return }
         busy = true
         defer { busy = false }
-        if await existingService() { connected = true; return }
-        let credential = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !credential.isEmpty || environment["FAL_KEY"]?.isEmpty == false else {
-            status = "Enter your fal key to generate a film, or open the offline workspace."
-            return
-        }
         do {
             let root = try await rootDirectory()
             var env = environment
-            if !credential.isEmpty { env["FAL_KEY"] = credential }
             env["PATH"] = root.appendingPathComponent(".venv/bin").path + ":" + (env["PATH"] ?? "")
             let child = Process()
             child.executableURL = root.appendingPathComponent(".venv/bin/python")
@@ -89,7 +91,7 @@ final class FilmService: ObservableObject {
             let portFile = handshake.appendingPathComponent("port")
             // Let the OS choose a private loopback port if another version owns the usual one.
             child.arguments = ["-c", """
-            import errno, os, sys
+            import errno, os, sys, threading
             from pathlib import Path
             from studio import ROOT, StudioServer
             jobs = os.environ.get("CUT36_JOBS_DIR") or ROOT / "outputs" / ".studio"
@@ -99,18 +101,28 @@ final class FilmService: ObservableObject {
                 if error.errno != errno.EADDRINUSE:
                     raise
                 studio = StudioServer(ROOT / "run.py", jobs, port=0)
+            def control():
+                for line in sys.stdin:
+                    key = line.strip()
+                    if key:
+                        os.environ["FAL_KEY"] = key
+                studio.shutdown()
             with studio:
+                threading.Thread(target=control, daemon=True).start()
                 Path(sys.argv[1]).write_text(str(studio.server_port))
                 studio.serve_forever()
             """, portFile.path]
             child.currentDirectoryURL = root
             child.environment = env
-            child.standardInput = FileHandle.nullDevice
+            let input = Pipe()
+            child.standardInput = input
             try child.run()
+            control = input.fileHandleForWriting
             server = child
             child.terminationHandler = { [weak self] exited in
                 Task { @MainActor in
                     guard let self, self.server === exited else { return }
+                    self.control = nil
                     self.server = nil
                     self.connected = false
                     self.status = "The studio stopped. Reconnect to continue."
@@ -137,10 +149,11 @@ final class FilmService: ObservableObject {
 }
 
 private enum StudioFailure: LocalizedError {
-    case setup, start
+    case setup, start, key
     var errorDescription: String? {
         switch self {
         case .setup: return "Studio setup could not finish. Check your internet connection and try again."
+        case .key: return "Enter a valid fal key for the current studio session."
         case .start: return "The studio could not start. Reopen Cut36 and try again."
         }
     }
@@ -148,92 +161,64 @@ private enum StudioFailure: LocalizedError {
 
 private final class HomeState: ObservableObject {
     @Published var workspace = false
+    @Published var credentials = false
     @Published var key = ""
-    @Published var preview = false
+    @Published var keyError = ""
 }
 
 struct FilmHome: View {
     @ObservedObject var studio: Studio
     @ObservedObject var service: FilmService
     @StateObject private var state = HomeState()
-    private let ink = Color(red: 0.09, green: 0.095, blue: 0.09)
-    private let stock = Color(red: 0.975, green: 0.968, blue: 0.941)
 
     var body: some View {
         Group {
-            if state.workspace { Workspace(studio: studio) }
-            else if service.connected { StudioBrowser(url: FilmService.address) }
-            else {
-                HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Text("CUT36").font(.system(size: 24, weight: .black)).tracking(-1)
-                        Spacer()
-                        Text("From brief\nto first cut.").font(.system(size: 57, weight: .bold)).tracking(-3).fixedSize(horizontal: false, vertical: true)
-                        Text("Direct a portrait film with original footage, sound and a cut you can share.").font(.title3).foregroundStyle(.secondary)
-                        SecureField("fal API key", text: $state.key)
-                            .textFieldStyle(.roundedBorder).controlSize(.large)
-                            .onSubmit { connect() }
-                        HStack {
-                            Button(service.busy ? "Preparing studio…" : "Open film studio") { connect() }
-                                .buttonStyle(.borderedProminent).controlSize(.large)
-                                .tint(ink).disabled(service.busy).keyboardShortcut(.defaultAction)
-                            if service.busy { ProgressView().controlSize(.small) }
-                        }
-                        Text(service.status.isEmpty ? "Your key stays on this Mac for this session." : service.status)
-                            .font(.callout).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Open offline workspace") { state.workspace = true }.buttonStyle(.link)
-                    }.padding(36).frame(maxWidth: .infinity, alignment: .leading)
-                    ZStack(alignment: .bottomLeading) {
-                        if let file = Bundle.module.url(forResource: "cafe-preview", withExtension: "jpg"),
-                           let poster = NSImage(contentsOf: file) {
-                            GeometryReader { proxy in
-                                Image(nsImage: poster).resizable().scaledToFill()
-                                    .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                            }
-                        }
-                        LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Minor Figures").font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
-                            Button { state.preview = true } label: {
-                                Label("Play sample · 12 sec", systemImage: "play.fill")
-                            }.controlSize(.large)
-                        }.padding(30)
-                    }.frame(maxWidth: .infinity)
-                }.background(stock).foregroundStyle(ink)
+            if state.workspace {
+                Workspace(studio: studio)
+            } else if service.connected {
+                StudioBrowser(url: FilmService.address)
+            } else {
+                VStack(spacing: 14) {
+                    if service.busy || service.status.isEmpty { ProgressView() }
+                    Text(service.status.isEmpty ? "Opening your studio…" : service.status)
+                        .font(.callout).foregroundStyle(.secondary)
+                    if !service.busy && !service.status.isEmpty {
+                        Button("Retry studio setup") { Task { await service.connect() } }
+                    }
+                }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .toolbar {
-            if state.workspace || service.connected {
-                Button(state.workspace ? "Film studio" : "Offline workspace") { state.workspace.toggle() }
+            if service.connected && !state.workspace {
+                Button {
+                    state.keyError = ""
+                    state.credentials = true
+                } label: {
+                    Label(service.keySet ? "fal connected" : "Connect fal", systemImage: "key")
+                }.popover(isPresented: $state.credentials) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Connect fal").font(.headline)
+                        Text("Use your own fal key to generate original shots. The key stays in memory until you quit Cut36.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        SecureField("fal API key", text: $state.key).onSubmit(saveKey)
+                        if !state.keyError.isEmpty { Text(state.keyError).font(.callout) }
+                        Button("Use key for this session", action: saveKey)
+                            .buttonStyle(.borderedProminent).disabled(state.key.isEmpty)
+                    }.padding(18).frame(width: 300)
+                }
             }
-        }.task {
-            if await service.existingService() { service.connected = true }
-            else if ProcessInfo.processInfo.environment["FAL_KEY"]?.isEmpty == false { connect() }
-        }.sheet(isPresented: $state.preview) {
-            SampleFilm()
-        }.onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in service.stopOwnedService() }
-    }
-
-    private func connect() {
-        let supplied = state.key
-        Task {
-            await service.connect(supplied)
-            if service.connected { state.key = "" }
+            Button(state.workspace ? "Film studio" : "Offline workspace") { state.workspace.toggle() }
         }
+        .task { await service.connect() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in service.stopOwnedService() }
     }
-}
 
-private struct SampleFilm: View {
-    @Environment(\.dismiss) var dismiss
-    private let player = Bundle.module.url(forResource: "cafe-preview", withExtension: "mp4").map(AVPlayer.init(url:))
-    var body: some View {
-        VStack(alignment: .trailing) {
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            VideoPlayer(player: player).frame(width: 315, height: 520)
-        }.padding(12).onAppear {
-            player?.play()
-        }.onDisappear { player?.pause() }
+    private func saveKey() {
+        do {
+            try service.setKey(state.key)
+            state.key = ""
+            state.credentials = false
+        } catch { state.keyError = error.localizedDescription }
     }
 }
 
