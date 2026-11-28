@@ -50,7 +50,8 @@ export async function chat({ model = MODELS.director, system, user, messages, im
       });
       const body = await res.text();
       // someone else on the key (a generation job) holds the slots: wait it out, do not burn a try
-      if (res.status === 429 && limited < 25) { limited++; llmStats.rateLimited++; attempt--; release(); await new Promise((r) => setTimeout(r, 900 + limited * 150)); await acquire(); continue; }
+      // (the key is shared: teammates' jobs can hold both slots for minutes — wait patiently, up to ~8 minutes)
+      if (res.status === 429 && limited < 200) { limited++; llmStats.rateLimited++; attempt--; release(); await new Promise((r) => setTimeout(r, Math.min(3200, 900 + limited * 120))); await acquire(); continue; }
       if (!res.ok) throw new Error(`LLM ${res.status}: ${body.slice(0, 300)}`);
       const j = JSON.parse(body);
       if (j.error) throw new Error(`LLM error: ${JSON.stringify(j.error).slice(0, 300)}`);

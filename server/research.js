@@ -55,6 +55,10 @@ export async function researchUrl(url, dir, { onLog } = {}) {
   try {
     browser = await puppeteer.launch({ executablePath: exe, headless: true, userDataDir: profile, args: ['--no-first-run', '--hide-scrollbars', '--mute-audio', '--password-store=basic', '--disable-extensions', '--disable-blink-features=AutomationControlled', '--disable-component-update'] });
     const page = await browser.newPage();
+    // Consent managers, newsletter pop-ups and chat widgets are loaded from their own hosts: never let them load.
+    const NOISE = /cookiebot|usercentrics|onetrust|cookielaw|cookieyes|osano|termly|iubenda|trustarc|didomi|quantcast|cookie-script|consentmanager|klaro|complianz|cookiehub|civiccomputing|cookiefirst|consent\.|privacy-mgmt|klaviyo|privy\.com|justuno|optinmonster|intercom|drift\.com|crisp\.chat|hs-banner|hubspot.*banner|tidio|zendesk.*widget/i;
+    await page.setRequestInterception(true);
+    page.on('request', (req) => { try { if (NOISE.test(req.url()) && req.resourceType() !== 'document') req.abort(); else req.continue(); } catch {} });
     await page.setUserAgent(UA_MOBILE);
     await page.setViewport({ width: 430, height: 764, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     onLog?.(`opening ${url.replace(/^https?:\/\/(www\.)?/, '')}`);
@@ -62,12 +66,19 @@ export async function researchUrl(url, dir, { onLog } = {}) {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await new Promise((r) => setTimeout(r, 3200));
       // best-effort: clear cookie walls so captures show the site, not a banner
-      await page.evaluate(() => { const re = /^(accept( all)?( cookies)?|agree|i agree|allow( all)?|ok|okay|got it|continue|yes,? i agree|accept & close)$/i; for (const b of document.querySelectorAll('button, [role=button], a')) { const t = (b.innerText || '').trim(); if (t.length < 28 && re.test(t)) { b.click(); break; } } }).catch(() => {});
+      await page.evaluate(() => {
+        const re = /^(accept( all)?( cookies)?|agree|i agree|allow( all)?( cookies)?|ok|okay|got it|continue|yes,? i agree|accept & close|accept and continue|i understand|that'?s ok|sounds good|reject( all)?|decline|no thanks|only necessary|necessary only)$/i;
+        const all = (root, out = []) => { for (const e of root.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out); } return out; };
+        for (const b of all(document)) { if (!b.matches || !b.matches('button, [role=button], a, input[type=button], input[type=submit]')) continue; const t = (b.innerText || b.value || '').trim(); if (t && t.length < 30 && re.test(t)) { b.click(); break; } }
+      }).catch(() => {});
       await new Promise((r) => setTimeout(r, 900));
       // whatever is still floating over the page (consent bars, newsletter and discount pop-ups, chat bubbles) is not the product
       await page.evaluate(() => {
-        const junk = /cookie|consent|gdpr|privacy|newsletter|subscribe|sign ?up|popup|pop-up|modal|overlay|klaviyo|onetrust|intercom|drift|chat-widget|announcement/i;
+        const junk = /cookie|consent|gdpr|privacy|newsletter|subscribe|sign ?up|popup|pop-up|modal|overlay|klaviyo|onetrust|intercom|drift|chat-widget|announcement|usercentrics|cmp/i;
         const vw = innerWidth, vh = innerHeight;
+        const words = /we use cookies|uses cookies|cookie policy|your privacy|accept all|manage preferences|cookie settings/i;
+        // anything that talks about cookies and floats (or sits pinned to the bottom) goes, wherever it lives
+        for (const e of [...document.querySelectorAll('body *')]) { if (e.shadowRoot && junk.test(`${e.tagName} ${e.id} ${e.className}`)) { e.remove(); continue; } const t = (e.innerText || '').slice(0, 400); if (!words.test(t) || t.length > 900) continue; const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); if ((cs.position === 'fixed' || cs.position === 'sticky' || cs.position === 'absolute') && r.width > vw * 0.3 && r.height < vh * 0.95) e.remove(); }
         for (const e of [...document.querySelectorAll('body *')]) {
           const cs = getComputedStyle(e);
           if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;

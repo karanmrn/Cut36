@@ -12,12 +12,16 @@ import { ROOT, DATA_DIR, ensureDir, readJson, writeJson, uid, round, fmtTime } f
 import { saveProject, projectDir, planFile, mediaUrl, startPrep, getUpload, publicProject } from './store.js';
 import { connectorStates, loadSettings, setConnector } from './connectors.js';
 import { scout, fetchComments, readAudience, urlsIn, recentChoices, rememberChoice } from './scout.js';
-import { ensureThumb, analyzeReference, thumbPath } from './library.js';
+import { ensureThumb, analyzeReference, thumbPath, referenceSheet } from './library.js';
 import * as D from './director.js';
 import { renderShot, prepare, shotEngines, resolveMusic, beatsFor, assembleVersion, resolveStyle } from './producer.js';
 import { critique } from './critic.js';
 import { warmMotion, motionStill } from '../engines/motion/index.js';
 import * as C from './cinema.js';
+import * as S from './story.js';
+import { genReferenceVideo } from './fal.js';
+import { detectCuts, probe as probeMedia, ffmpeg as runFfmpeg } from '../engines/ffmpeg/core.js';
+import { measure } from './critic.js';
 import { falStill } from './producer.js';
 import { Trace, withTrace, step as tstep, tool as ttool, currentTrace } from './trace.js';
 import { parseBrief, researchUrl, assetSheet } from './research.js';
@@ -34,6 +38,7 @@ export function ensureRun(project) { let r = runs.get(project.id); if (!r) { r =
 
 const ENGINE_NAMES = { ffmpeg: 'FFmpeg', motion: 'motion graphics', blender: 'Blender', fal: 'fal' };
 const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+const round2 = (n) => Math.round(n * 100) / 100;
 
 class Stopped extends Error {}
 
@@ -187,7 +192,10 @@ export class Run {
       const res = await tstep('research.visit_site', { inputs: { url: parsed.url } }, () => researchUrl(parsed.url, path.join(this.dirs.root, 'research'), { onLog: (m) => st.update(cap(m)) }));
       let n = this.p.assets.length;
       for (const a of res.assets || []) this.p.assets.push({ id: 'a' + ++n, uploadId: null, name: path.basename(a.file), kind: 'image', path: a.file, duration: null, width: a.width || null, height: a.height || null, hasAudio: false, thumbFile: a.file, role: a.role, note: a.note });
-      this.x.research = { url: parsed.url, title: res.title, description: res.description, headlines: res.headlines, products: res.products || [], palette: res.palette, blocked: res.blocked };
+      // sales, discounts and sign-up prompts on the site are not what the brief asks us to promote: the crew never sees them
+      const promoNoise = /%\s*off|\bsale\b|black friday|cyber monday|discount|coupon|promo code|free (shipping|delivery|returns)|sign ?up|subscribe|newsletter|cookie|limited time|ends (today|soon|tonight)|shop now|members? (get|save)/i;
+      const clean = (x) => String(x || '').split(/[.!|·]/).filter((part) => !promoNoise.test(part)).join('.').trim();
+      this.x.research = { url: parsed.url, title: clean(res.title) || parsed.name, description: clean(res.description), headlines: (res.headlines || []).filter((h) => !promoNoise.test(h)), products: res.products || [], palette: res.palette, blocked: res.blocked };
       const imgs = (res.assets || []).filter((a) => a.role === 'product image').length, caps = (res.assets || []).filter((a) => a.role.startsWith('site capture')).length;
       st[res.assets?.length ? 'done' : 'fail'](res.assets?.length ? `${imgs} product image${imgs === 1 ? '' : 's'}, ${caps} site capture${caps === 1 ? '' : 's'}${res.palette?.accent ? `, brand accent ${res.palette.accent}` : ''}.${res.blocked ? ' The site blocked a full visit, so captures are limited.' : ''}` : `Could not read the site (${res.error || 'blocked'}); working from the brief alone.`);
       this.patch({ assets: this.p.assets });
@@ -299,21 +307,35 @@ export class Run {
     const audioAsset = this.p.assets.find((a) => a.kind === 'audio' && a.role !== 'voiceover');
     const falOn = (await connectorStates()).find((c) => c.id === 'fal')?.enabled;
     let voice = null;
-    // UGC: the voiceover comes first — its spoken length sets the length of the film
-    if (it.editType === 'ugc' && !video) {
-      const vst = ph.step('DIRECTOR', 'Writing the voiceover');
+    // Story-led films (UGC and motion graphics): the script comes first and must pass review before anything is made.
+    let storySlots = null;
+    if (this.x.promo && !video && ['ugc', 'motion', 'launch'].includes(it.editType) && !this.noScript) {
+      const sst = ph.step('WRITER', 'Writing the script');
       try {
-        const script = await D.voiceover({ brief: this.brief, intake: it, research: this.x.research });
-        vst.update('Recording the voiceover');
+        const dev = await tstep('story.develop_script', { inputs: { type: it.editType } }, async () => {
+          const d = await S.developScript({ brief: this.brief, intake: it, research: this.x.research, ref, rounds: 3, onRound: (n, review) => sst.update(`Script draft ${n}: the reviewer's cold read scored it ${review.average}/10 — ${review.pass ? 'approved' : 'sent back'}`) });
+          d.__trace = { passed: d.passed, rounds: d.reviews, script: d.script };
+          return d;
+        });
+        if (!dev.script) throw new Error('no usable script');
+        const script = dev.script; this.x.script = script; this.x.scriptReviews = dev.reviews;
+        const last = dev.reviews[dev.reviews.length - 1];
+        sst.done(`${S.wordCount(script)} words in ${script.beats.length} beats, ${dev.reviews.length} draft${dev.reviews.length > 1 ? 's' : ''}. Reviewer: ${dev.review.average}/10 (hook ${dev.review.scores.hook}, clarity ${dev.review.scores.clarity}, story ${dev.review.scores.story})${dev.passed ? '' : ' — best of three, below the bar'}. A cold reader understood: “${String(dev.review.coldRead?.what_is_it || '').slice(0, 120)}”`);
+        this.say(`**Script** — ${script.angle}\n${script.beats.map((b) => `${b.role.toUpperCase()}: “${b.line}”`).join('\n')}`);
+        if (it.editType === 'ugc') { this.x.ugcScript = script; throw Object.assign(new Error('ugc'), { ugc: true }); } // the creator on screen will say it
+        const vst = ph.step('PRODUCER', `Recording the voiceover (${script.voice})`);
         const voFile = path.join(this.dirs.audio, 'voiceover.mp3');
-        const vo = await tstep('voice.record', { inputs: { text: script.text, voice: script.voice } }, async () => { const r = await genSpeech(script.text, voFile, { voice: script.voice }); if (!r.words) { const t = await transcribe(voFile, { workDir: this.dirs.audio }); r.words = t.words; } return r; });
-        const dur = vo.words.length ? vo.words[vo.words.length - 1].end : 14;
-        this.p.assets.push({ id: 'vo', uploadId: null, name: 'voiceover.mp3', kind: 'audio', path: voFile, duration: dur, hasAudio: true, role: 'voiceover', note: script.text });
-        voice = { asset: 'vo', kind: 'audio', words: vo.words, start: 0, text: script.text };
+        const text = S.scriptText(script);
+        const vo = await tstep('voice.record', { inputs: { text, voice: script.voice } }, async () => { const r = await genSpeech(text, voFile, { voice: script.voice }); if (!r.words?.length) { const t = await transcribe(voFile, { workDir: this.dirs.audio }); r.words = t.words; } return r; });
+        const dur = vo.words.length ? vo.words[vo.words.length - 1].end : 24;
+        this.p.assets.push({ id: 'vo', uploadId: null, name: 'voiceover.mp3', kind: 'audio', path: voFile, duration: dur, hasAudio: true, role: 'voiceover', note: text });
+        voice = { asset: 'vo', kind: 'audio', words: vo.words, start: 0, text };
         this.x.voice = voice;
-        it.targetSeconds = round(dur + 0.9, 2);
-        vst.done(`“${script.text}” — ${script.voice}, ${dur.toFixed(1)}s`);
-      } catch (e) { vst.fail(`No voiceover (${String(e.message).slice(0, 100)}); making a launch edit instead.`); it.editType = 'launch'; it.format = D.EDIT_TYPES.launch.format; this.patch({ editType: it.editType, format: it.format }); }
+        const pace = Math.min(2.8, Math.max(1.6, ref.analysis?.pacing?.median || 2.2));
+        storySlots = S.slotsFromVoice({ script, words: vo.words, pace });
+        it.targetSeconds = round(storySlots.reduce((n, x) => n + x.dur, 0), 2);
+        vst.done(`${dur.toFixed(1)}s of voice; ${storySlots.length - 1} shots cut on its phrases (about one every ${pace.toFixed(1)}s, the reference's pace).`);
+      } catch (e) { if (!e.ugc) { sst.fail(`Could not develop a script (${String(e.message).slice(0, 120)}); making a launch film instead.`); it.editType = 'launch'; it.format = D.EDIT_TYPES.launch.format; this.patch({ editType: it.editType, format: it.format }); } }
     }
     // a talking edit can only be as long as what was said: never run the timeline past the footage
     if (video && it.editType === 'talking') {
@@ -322,14 +344,14 @@ export class Run {
     }
     this.x.music = { prompt: it.musicPrompt || 'understated electronic pulse, confident, mid-tempo', needed: !audioAsset };
     // the soundtrack is needed before the cut for anything cut to the beat; start it now for everything else
-    const wantsBeat = !video && (it.editType === 'launch' || it.editType === 'motion');
+    const wantsBeat = !video && it.editType === 'launch' && !this.x.promo; // story films cut on phrases; the generated launch film is cut to the track by the model
     const startMusic = () => (this.musicJob ||= resolveMusic({ assets: this.p.assets, plan: { music: this.x.music }, ref, sound: this.x.sound, intake: it, dirs: this.dirs, falOn, duration: it.targetSeconds + 1.5 }).then((m) => { this.x.musicFile = m; return m; }).catch(() => null));
     if (!video && !this.x.promo) startMusic();
     // brand films: the track's mood comes from intake so it can generate while the treatment is written
     if (this.x.promo && !video) startMusic();
 
-    let slots = D.slotsFromReference(ref, it.targetSeconds);
-    if (voice || (video && it.editType === 'talking')) slots = D.fitSlots(slots, it.targetSeconds);
+    let slots = storySlots || D.slotsFromReference(ref, it.targetSeconds);
+    if (!storySlots && (voice || (video && it.editType === 'talking'))) slots = D.fitSlots(slots, it.targetSeconds);
     this.x.slots = slots;
     const pst = ph.step('DIRECTOR', 'Hearing two pitches for this edit');
     const [pitchList, beats, aud, music] = await Promise.all([
@@ -356,19 +378,41 @@ export class Run {
       // code-planned edits define their own slots (still paced by the reference where it has cuts)
       this.x.slots = it.editType === 'hype' && slots.length >= 5 ? slots.slice(0, plan.shots.length) : null;
       this.x.music = plan.music;
+    } else if (this.x.promo && !video && it.editType === 'launch') {
+      plan = await this.launchFilm(ph, mst, { ref, cat, music: voice ? null : await startMusic(), voice, storySlots });
+    } else if (this.x.promo && !video && it.editType === 'ugc' && this.x.ugcScript) {
+      plan = await this.ugcFilm(ph, mst, { ref, cat });
     } else if (this.x.promo && !video) {
       // A brand film is written as a treatment (concept, look, real shots) and then cut into the reference's slots.
       mst.update('Writing the treatment: one concept, one look, the shots');
-      const { treatment: tr } = await C.treatment({ brief: this.brief, intake: it, research: this.x.research, assets: this.p.assets, ref, slots, voice });
+      const refSheet = await referenceSheet(ref).catch(() => null);
+      const { treatment: tr } = await C.treatment({ brief: this.brief, intake: it, research: this.x.research, assets: this.p.assets, ref, slots, voice, refSheet });
       this.check();
       this.x.treatment = tr;
-      const film = C.sequenceFilm({ tr, slots, assets: this.p.assets, voice, type: it.editType });
+      const film = C.sequenceFilm({ tr, slots, assets: this.p.assets, voice, type: it.editType, emphasis: this.x.script?.emphasis || [] });
       ttool('director.treatment_resolved', { reference: ref.id, slots: slots.length }, { concept: tr.concept, look: tr.look, shots: tr.shots, sequence: tr.sequence, words: tr.words, end_card: tr.endCard });
       if (film.scenes.length) {
         const ast = ph.step('DESIGNER', `Authoring ${film.scenes.length} bespoke motion scene${film.scenes.length > 1 ? 's' : ''} in code`);
         const style = resolveStyle(film.styleKit);
         const results = await Promise.all(film.scenes.map((sc) => this.authorScene(sc, tr, style, film.shots)));
-        ast.done(results.join(' · '));
+        // a designer looks at every scene before it is rendered, next to the reference, and sends weak ones back once
+        let reviewNote = '';
+        try {
+          const stills = film.scenes.map((sc) => ({ id: sc.id, kind: 'image', path: [2, 1].map((k) => path.join(this.dirs.work, `scene-${sc.id}-try${k}.png`)).find((f) => fs.existsSync(f)) })).filter((x) => x.path);
+          if (stills.length) {
+            ast.update('A design lead is reviewing the scenes against the reference');
+            const sheet = await assetSheet(stills, path.join(this.dirs.work, 'scenes.jpg'));
+            const rev = await C.reviewScenes({ sheet, scenes: film.scenes, tr, brief: this.brief, refSheet });
+            const weak = (rev.scenes || []).filter((x) => x.ok === false && x.direction).slice(0, 3);
+            ttool('critic.scene_review', { scenes: film.scenes.map((x) => x.id) }, rev);
+            if (weak.length) {
+              ast.update(`Sending ${weak.map((w) => w.id).join(', ')} back to the designer: ${weak[0].problems}`);
+              await Promise.all(weak.map((w) => { const sc = film.scenes.find((x) => x.id === w.id); return sc ? this.authorScene(sc, tr, style, film.shots, `${w.problems} Do this: ${w.direction}`) : null; }));
+              reviewNote = ` Reworked ${weak.map((w) => w.id).join(', ')} after review (${weak[0].problems}).`;
+            } else reviewNote = ` ${rev.verdict || ''}`;
+          }
+        } catch (e) { reviewNote = ''; }
+        ast.done(results.join(' · ') + reviewNote);
       }
       plan = { ...film, pitch: null, pitchReason: tr.concept };
       if (it.editType !== 'motion') { D.energize(plan.shots, { beats: grid }); ttool('editor.energy_pass', { bpm: grid?.bpm || null }, { transitions: plan.shots.map((x) => x.transition) }); }
@@ -405,20 +449,131 @@ export class Run {
     ph.close();
   }
 
+  /**
+   * The surreal launch film. The reference edit itself and the real product photos go to a reference-to-video
+   * model; what comes back is cut at its real cut points into editable shots, a physical 3D title is built in
+   * Blender and composited on the reveal, and a designed end card closes it.
+   */
+  async launchFilm(ph, mst, { ref, cat, music, voice = null, storySlots = null }) {
+    const it = this.x.intake;
+    mst.update('Writing the launch treatment against the reference');
+    const refSheet = await referenceSheet(ref).catch(() => null);
+    const { plan: lp } = await C.launchPlan({ brief: this.brief, intake: it, research: this.x.research, assets: this.p.assets, ref, refSheet, script: this.x.script || null, slots: storySlots });
+    this.x.treatment = { concept: lp.concept, look: lp.look, note: lp.note, launch: lp };
+    this.say(`**${lp.concept}** ${lp.structure || ''}\n${(lp.shots || []).slice(0, 5).map((x, i) => `${i + 1}. ${x.scene} — ${x.camera}${x.handover ? ` → ${x.handover}` : ''}`).join('\n')}${(lp.shots || []).length > 5 ? `\n… ${(lp.shots || []).length - 5} more shots` : ''}`);
+    const images = this.p.assets.filter((a) => a.kind === 'image' && a.role === 'product image').slice(0, 4);
+    // a voiced film is as long as its story; a silent one mirrors the reference's sprint
+    const voDur = voice?.words?.length ? voice.words[voice.words.length - 1].end : 0;
+    const seconds = voDur ? Math.max(10, Math.min(30, Math.ceil(voDur + 0.6))) : Math.max(10, Math.min(15, Math.round(this.forceSeconds || 13)));
+    const resolution = process.env.CUT36_R2V_RES || '720p';
+    // the reference clip the model studies: its first 15 seconds, small
+    const refClip = path.join(this.dirs.work, `ref-${ref.id}.mp4`);
+    if (!fs.existsSync(refClip)) await runFfmpeg(['-i', ref.file, '-t', '15', '-vf', 'scale=480:-2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-c:a', 'aac', '-b:a', '96k', refClip]).catch(() => null);
+    const a = ref.analysis || {};
+    const refDescription = `${a.format?.mechanic || a.layout || 'fast cuts that escalate'}`.replace(/\.$/, '');
+    const name = this.x.promo?.name || this.p.title;
+    const out = path.join(this.dirs.layers, 'master.mp4');
+    const pst = ph.step('PRODUCER', `Generating the film from “${ref.title.split('—')[0].trim()}” and ${images.length} real product photo${images.length === 1 ? '' : 's'}`);
+    let timings = null;
+    if (storySlots?.length) { let t = 0; timings = storySlots.filter((x) => x.role !== 'end-card').map((x) => { const from = t; t += x.dur; return [from, t]; }); }
+    const attempt = (withVideo, withAudio) => { const prompt = C.launchPrompt({ plan: lp, productName: name, imageCount: images.length, hasVideo: withVideo, hasAudio: withAudio, refDescription, timings }); return tstep('fal.reference_to_video', { inputs: { model: 'bytedance/seedance-2.5/flash/reference-to-video', reference_video: withVideo ? ref.source : null, product_images: images.map((x) => x.name), audio: withAudio ? 'the generated track' : null, seconds, resolution } , prompt }, () => genReferenceVideo({ prompt, videos: withVideo && fs.existsSync(refClip) ? [refClip] : [], images: images.map((x) => x.path), audios: withAudio && music?.file ? [music.file] : [], duration: seconds, resolution, audio: !music?.file }, out, { onStatus: (st) => pst.update(`Generating the film (${String(st).toLowerCase().replace('_', ' ')})`) })); };
+    let master = null; const tries = [[true, !!music?.file], [true, false], [false, false]];
+    for (const [v, au] of tries) { try { master = await attempt(v, au); break; } catch (e) { pst.update(`That attempt was refused (${String(e.message).slice(0, 90)}); trying with ${v ? 'fewer references' : 'the description alone'}`); } }
+    if (!master) { pst.fail('The reference-to-video model would not generate this film.'); throw new Error('reference-to-video failed'); }
+    const meta = await probeMedia(out);
+    if (meta.fps >= 20 && meta.fps <= 60) this.dims.fps = Math.round(meta.fps);
+    const cuts = (await detectCuts(out, { threshold: 0.28, minGap: 0.22 })).map((c) => Math.round(c * this.dims.fps) / this.dims.fps);
+    this.p.assets.push({ id: 'm1', uploadId: null, name: 'generated-film.mp4', kind: 'video', path: out, duration: meta.duration, width: meta.width, height: meta.height, hasAudio: meta.hasAudio, thumbFile: null, role: 'generated film', note: lp.concept });
+    pst.done(`${meta.duration.toFixed(1)}s, ${cuts.length + 1} shots at ${meta.width}×${meta.height}.`);
+    const shots = C.launchShots({ masterId: 'm1', masterDuration: meta.duration, cuts, plan: lp, hasBlender: cat.blender.some((t) => t.id === 'text3d'), hasTitleTemplate: true, voiced: !!voice });
+    if (voice) {
+      // the voice runs under the whole film; each shot carries the words heard during it
+      let t = 0;
+      for (const sh of shots) {
+        const start = t; t += sh.dur;
+        const heard = voice.words.filter((w) => w.end > start && w.start < start + sh.dur);
+        sh.line = heard.map((w) => w.text).join(' ');
+        sh.layers.unshift({ engine: 'voice', role: 'voice', asset: voice.asset, in: start });
+        const cw = heard.map((w) => ({ text: w.text, start: round(Math.max(0, w.start - start), 3), end: round(Math.min(sh.dur, w.end - start), 3) }));
+        if (cw.length && cat.motion.some((x) => x.id === 'captions') && !sh.layers.some((l) => l.role === 'overlay')) sh.layers.push({ engine: 'motion', role: 'captions', template: 'captions', alpha: true, props: { words: cw, variant: 'clean', position: 'lower', emphasis: this.x.script?.emphasis || [] } });
+      }
+    }
+    const logo = this.p.assets.find((x) => x.role === 'logo'); const ec = lp.endCard || {};
+    shots.push({ beat: 'end-card', label: 'End card', why: 'Name, one line, where to go.', dur: 2.4, transition: 'flash', fadeOut: true, line: '', picture: 'end card', layers: [{ engine: 'motion', role: 'base', template: 'end-card', props: { wordmark: String(ec.wordmark || name).slice(0, 28), cta: String(ec.cta || '').slice(0, 40), handle: String(ec.handle || '').slice(0, 40), ...(logo ? { logo: logo.path } : {}) } }] });
+    this.x.slots = null;
+    // a film made of dark, saturated footage closes on a dark card in the brand's accent, not a white page
+    const st = C.styleFromTreatment(lp); const kitId = typeof st === 'string' ? st : st.id; const acc = (typeof st === 'object' ? st.palette.accent : null) || this.x.research?.palette?.accent || null;
+    const styleKit = { id: kitId, palette: { bg: '#070707', fg: '#f6f6f3', muted: '#9a9a9a', panel: '#141414', ...(acc ? { accent: acc } : {}) } };
+    return { shots, styleKit, music: { prompt: lp.music || it.musicPrompt, needed: true }, note: `${lp.concept} ${lp.note || ''}`.trim(), pitch: null, pitchReason: lp.concept };
+  }
+
+  /**
+   * The UGC film. A creator really says the reviewed script to camera (lip-synced) holding the real product;
+   * the generated take is cut at its real cut points, captioned from its own speech, and closed with an end card.
+   */
+  async ugcFilm(ph, mst, { ref, cat }) {
+    const it = this.x.intake; const script = this.x.ugcScript;
+    mst.update('Casting and staging the creator');
+    const up = await C.ugcPlan({ brief: this.brief, intake: it, research: this.x.research, script, ref });
+    this.x.treatment = { concept: script.angle, look: up.look, note: '', ugc: up };
+    const images = this.p.assets.filter((a) => a.kind === 'image' && a.role === 'product image').slice(0, 4);
+    const name = this.x.promo?.name || this.p.title;
+    const seconds = Math.max(12, Math.min(30, Math.round(S.wordCount(script) / 2.5 + 2)));
+    const resolution = process.env.CUT36_R2V_RES || '720p';
+    const out = path.join(this.dirs.layers, 'master.mp4');
+    const pst = ph.step('PRODUCER', `Filming the creator: ${String(up.creator).slice(0, 70)}`);
+    const prompt = C.ugcPrompt({ plan: up, script, productName: name, imageCount: images.length });
+    let master = null;
+    for (const withImages of [true, false]) {
+      try { master = await tstep('fal.reference_to_video', { inputs: { model: 'bytedance/seedance-2.5/flash/reference-to-video', product_images: withImages ? images.map((x) => x.name) : [], seconds, resolution, speech: true }, prompt }, () => genReferenceVideo({ prompt, images: withImages ? images.map((x) => x.path) : [], duration: seconds, resolution, audio: true }, out, { onStatus: (st) => pst.update(`Filming the creator (${String(st).toLowerCase().replace('_', ' ')})`) })); break; }
+      catch (e) { pst.update(`That take was refused (${String(e.message).slice(0, 90)}); trying again`); }
+    }
+    if (!master) { pst.fail('The model would not generate this take.'); throw new Error('reference-to-video failed'); }
+    const meta = await probeMedia(out);
+    if (meta.fps >= 20 && meta.fps <= 60) this.dims.fps = Math.round(meta.fps);
+    const cuts = (await detectCuts(out, { threshold: 0.3, minGap: 0.6 })).map((c) => Math.round(c * this.dims.fps) / this.dims.fps);
+    this.p.assets.push({ id: 'm1', uploadId: null, name: 'creator-take.mp4', kind: 'video', path: out, duration: meta.duration, width: meta.width, height: meta.height, hasAudio: meta.hasAudio, thumbFile: null, role: 'generated film', note: up.creator });
+    // captions come from what was actually said in the take
+    let words = [];
+    try { const t = await transcribe(out, { workDir: this.dirs.audio }); words = t.words || []; this.x.voice = { asset: 'm1', kind: 'video', words, start: 0, text: t.text }; } catch {}
+    pst.done(`${meta.duration.toFixed(1)}s take, ${cuts.length + 1} shots; heard: “${String(this.x.voice?.text || '').slice(0, 110)}…”`);
+    const edges = [0, ...cuts.filter((c) => c > 0.5 && c < meta.duration - 0.5), meta.duration];
+    // a single unbroken take is cut on the sentences instead
+    if (edges.length < 4 && words.length) { edges.length = 0; edges.push(0); for (let i = 1; i < words.length; i++) if (/[.!?]$/.test(words[i - 1].text) && words[i].start - edges[edges.length - 1] > 1.6) edges.push(Math.max(0, words[i].start - 0.08)); edges.push(meta.duration); }
+    const shots = [];
+    for (let i = 0; i < edges.length - 1; i++) {
+      const start = edges[i], dur = round(edges[i + 1] - edges[i], 3); if (dur < 0.25) continue;
+      const heard = words.filter((w) => w.end > start && w.start < start + dur);
+      const layers = [{ engine: 'footage', role: 'base', asset: 'm1', in: start, audio: true, zoom: i % 2 ? [1.0, 1.05] : null }];
+      const cw = heard.map((w) => ({ text: w.text, start: round(Math.max(0, w.start - start), 3), end: round(Math.min(dur, w.end - start), 3) }));
+      if (cw.length && cat.motion.some((t) => t.id === 'captions')) layers.push({ engine: 'motion', role: 'captions', template: 'captions', alpha: true, props: { words: cw, variant: 'pop', position: 'lower', emphasis: script.emphasis || [] } });
+      shots.push({ beat: i === 0 ? 'hook' : 'story', label: i === 0 ? 'To camera' : `Beat ${i + 1}`, why: script.beats[Math.min(script.beats.length - 1, i)]?.show || '', dur, transition: 'cut', line: heard.map((w) => w.text).join(' '), picture: script.beats[Math.min(script.beats.length - 1, i)]?.show || 'creator to camera', layers });
+    }
+    const logo = this.p.assets.find((x) => x.role === 'logo'); const ec = up.endCard || {};
+    shots.push({ beat: 'end-card', label: 'End card', why: 'Name, one line, where to go.', dur: 2.4, transition: 'cut', fadeOut: true, line: '', picture: 'end card', layers: [{ engine: 'motion', role: 'base', template: 'end-card', props: { wordmark: String(ec.wordmark || name).slice(0, 28), cta: String(ec.cta || '').slice(0, 40), handle: String(ec.handle || '').slice(0, 40), ...(logo ? { logo: logo.path } : {}) } }] });
+    this.x.slots = null; this.x.script = script;
+    const pal = this.x.research?.palette;
+    return { shots, styleKit: pal?.accent ? { id: 'pop', palette: { accent: pal.accent } } : 'pop', music: { prompt: up.music || 'soft lo-fi bed, light and unobtrusive', needed: true }, note: script.angle, pitch: null, pitchReason: script.angle };
+  }
+
   /** Author one bespoke scene, check it actually builds and stays in frame, repair once if not. */
-  async authorScene(sc, tr, style, shots) {
-    let code = null, problems = null, ok = false;
+  async authorScene(sc, tr, style, shots, direction = null) {
     const layerOf = () => shots.find((x) => x.sceneId === sc.id)?.layers.find((l) => l.scene === sc.id);
+    // when a reviewer sent the scene back, start from the current code and their direction
+    const prior = direction ? layerOf()?.custom : null;
+    let code = prior ? { html: prior.html, css: prior.css, js: prior.js.replace(/^for \(const im of root[^\n]*\n/, '') } : null;
+    let problems = direction, ok = false;
     for (let attempt = 0; attempt < 2 && !ok; attempt++) {
-      try { code = await C.authorScene({ shot: sc.shot, tr, brief: this.brief, research: this.x.research, duration: sc.duration, assets: this.p.assets, fix: attempt && code ? { ...code, problems } : null }); }
+      try { code = await C.authorScene({ shot: sc.shot, tr, brief: this.brief, research: this.x.research, duration: sc.duration, assets: this.p.assets, fix: (attempt || direction) && code ? { ...code, problems } : null }); }
       catch (e) { problems = String(e.message); continue; }
       C.attachScene(shots, sc.id, code, this.p.assets, sc.shot);
       const layer = layerOf();
       try {
         const still = await motionStill({ html: layer.custom.html, css: layer.custom.css, js: layer.custom.js, props: layer.props, style, allowUnsafe: true }, { width: this.dims.W, height: this.dims.H, fps: this.dims.fps, duration: sc.duration, time: sc.duration * 0.72, outFile: path.join(this.dirs.work, `scene-${sc.id}-try${attempt + 1}.png`) });
-        const bad = (still.lint || []).filter((l) => l.kind === 'clipped');
+        const clipped = (still.lint || []).filter((l) => l.kind === 'clipped'), tiny = (still.lint || []).filter((l) => l.kind === 'tiny-type');
         ttool('motion.check_scene', { scene: sc.id, attempt: attempt + 1 }, { still: still.file, lint: still.lint });
-        if (!bad.length) ok = true; else problems = `These texts are cut off by the 1080x1920 frame: ${bad.map((b) => `"${b.text}"`).join(', ')}. Reduce sizes or reflow so everything fits inside the safe area.`;
+        if (!clipped.length && !tiny.length) ok = true;
+        else problems = [clipped.length ? `These texts are cut off by the 1080x1920 frame: ${clipped.map((b) => `"${b.text}"`).join(', ')}. Reflow so everything fits inside the safe area.` : '', tiny.length ? `These texts are too small to read on a phone (${tiny.map((b) => `"${b.text}" at ${Math.round(b.fontPx)}px`).join(', ')}). Nothing below 40px; captions 48px or more.` : ''].filter(Boolean).join(' ');
       } catch (e) { problems = `The scene failed to build in the browser: ${String(e.stderrTail || e.message).slice(0, 500)}`; layer.custom = null; ttool('motion.check_scene', { scene: sc.id, attempt: attempt + 1 }, { error: problems }); }
     }
     const layer = layerOf();
@@ -531,8 +686,10 @@ export class Run {
     const music = await musicJob;
     const ok = this.x.shots.filter((s) => this.x.files[s.id] && fs.existsSync(this.x.files[s.id]));
     const outFile = path.join(this.dirs.renders, `v${v}.mp4`);
-    const out = await tstep('assemble', { inputs: { version: v, shots: ok.map((s) => s.id) } }, () => assembleVersion({ shots: ok, files: ok.map((s) => this.x.files[s.id]), music, outFile }));
-    est.done(`${ok.length} shots, ${out.duration.toFixed(1)}s, ${out.width}×${out.height}${music ? `, ${music.source}` : ''}.`);
+    const out = await tstep('assemble', { inputs: { version: v, shots: ok.map((s) => s.id) } }, () => assembleVersion({ shots: ok, files: ok.map((s) => this.x.files[s.id]), music, outFile, fps: this.dims.fps, type: this.x.intake?.editType || 'launch', voiceLed: !!this.x.voice }));
+    this.pushShots();
+    const tcount = {}; for (const sh of ok.slice(1)) tcount[sh.transition || 'cut'] = (tcount[sh.transition || 'cut'] || 0) + 1;
+    est.done(`${ok.length} shots, ${out.duration.toFixed(1)}s, ${out.width}×${out.height}${music ? `, ${music.source}` : ''}. Joins: ${Object.entries(tcount).map(([k, n]) => `${n} ${k}`).join(', ')}.`);
     const version = { v, url: mediaUrl(outFile) + `?t=${Date.now()}`, duration: round(out.duration, 2), createdAt: new Date().toISOString(), note, changed: changed || [] };
     this.x.versionFiles = { ...(this.x.versionFiles || {}), [v]: outFile };
     this.patch({ versions: [...this.p.versions, version] });
@@ -541,8 +698,54 @@ export class Run {
     return version;
   }
 
+  /**
+   * The review engine for brand films: a cold viewer who is told nothing watches the export, an executive
+   * producer scores it against a rubric, and the fixes are carried out — up to two rounds.
+   */
+  async reviewPhase() {
+    const refSheet = await referenceSheet(this.x.ref).catch(() => null);
+    for (let round = 1; round <= 2; round++) {
+      this.setState('critiquing');
+      const v = this.p.versions.length; const file = this.x.versionFiles[v];
+      const it = this.item({ type: 'critique', v, status: 'running', verdict: '', measured: [], notes: [] });
+      this.publicShots();
+      let rev, measured = [];
+      try {
+        rev = await tstep('review_engine.film', { inputs: { version: v, round } }, async () => {
+          measured = await measure({ file, shots: this.x.shots, slots: this.x.slots, fps: this.dims.fps, lintByShot: this.x.lint, source: [this.p.brief, this.x.research?.title, this.x.research?.description, ...(this.x.research?.headlines || []), ...(this.x.research?.products || []), this.x.voice?.text].filter(Boolean).join(' \n ') });
+          const pick = this.x.shots.length > 18 ? this.x.shots.filter((_, i) => i % Math.ceil(this.x.shots.length / 18) === 0) : this.x.shots;
+          const sheet = await contactSheet(file, pick.map((sh) => round2(sh.start + sh.dur * 0.6)), path.join(this.dirs.work, `review-v${v}.jpg`), { cols: Math.min(6, pick.length), cellW: 230 });
+          const r = await S.reviewFilm({ sheet, shots: pick.map((sh) => ({ id: sh.id, start: sh.start, dur: sh.dur, beat: sh.beat, line: sh.line || '', picture: sh.picture || sh.label })), script: this.x.script, brief: this.brief, type: this.x.intake.editType, measured, refSheet });
+          r.__trace = { pass: r.pass, scores: r.scores, average: r.average, cold_viewer: r.cold, verdict: r.verdict, fixes: r.fixes, measured };
+          return r;
+        });
+      } catch (e) { this.item({ ...it, status: 'done', verdict: `The review could not run (${String(e.message).slice(0, 80)}).` }); return; }
+      this.check();
+      const rows = [...Object.entries(rev.scores).map(([k, n]) => ({ label: `Reviewer · ${k}`, value: `${n}/10`, ok: Number(n) >= 7 })), { label: 'Cold viewer understood', value: String(rev.cold?.what_is_it || 'unclear').slice(0, 140), ok: rev.pass || rev.scores.clarity >= 8 }, ...measured.map(({ label, value, ok }) => ({ label, value, ok }))];
+      this.item({ ...it, status: 'done', verdict: `${rev.pass ? 'Passes review' : 'Sent back'} at ${rev.average}/10. ${rev.verdict}`, measured: rows, notes: rev.fixes.map((f) => { const sh = this.x.shots.find((x) => x.id === f.shot); return { shot: f.shot, t: sh ? round2(sh.start) : 0, issue: f.problem, evidence: `cold viewer: ${(rev.cold?.weak_shots || []).find((w) => w.shot === f.shot)?.why || 'flagged by the reviewer'}`, fix: f.instruction }; }) });
+      this.x.reviews = [...(this.x.reviews || []), { v, round, pass: rev.pass, average: rev.average, scores: rev.scores }];
+      if (rev.pass || !rev.fixes.length || round === 2) { this.x.finalVersion = this.bestVersion(); return; }
+      // carry out every fix the reviewer ordered, then render them together as one new version
+      this.setState('revising');
+      this.say(`Review ${rev.average}/10 — not through yet. Fixing ${rev.fixes.map((f) => `${f.shot} (${f.problem})`).join('; ')}.`);
+      const cat = await D.catalog(); const changedAll = [];
+      for (const f of rev.fixes) {
+        const sh = this.x.shots.find((x) => x.id === f.shot); if (!sh) continue;
+        try { const { changes } = await D.planRevision({ instruction: f.instruction, range: [sh.start, sh.start + sh.dur], shots: this.x.shots, assets: this.p.assets, cat, brief: this.brief, styleKit: typeof this.x.styleKit === 'string' ? this.x.styleKit : this.x.styleKit?.id, source: 'critic' }); changedAll.push(...D.applyChanges(this.x.shots, changes, { assets: this.p.assets, cat })); ttool('director.apply_review_fix', { shot: f.shot, instruction: f.instruction }, { changes }); } catch {}
+      }
+      const changed = [...new Set(changedAll)];
+      if (!changed.length) { this.x.finalVersion = this.bestVersion(); return; }
+      for (const id of changed) this.x.status[id] = { status: 'pending', progress: 0, thumb: this.x.status[id]?.thumb || null };
+      this.pushShots();
+      await this.producePhase({ note: `Review fixes: ${rev.fixes.map((f) => f.problem).join('; ')}`, changed });
+    }
+  }
+  /** The version with the best review score (ties go to the later one). */
+  bestVersion() { const r = this.x.reviews || []; if (!r.length) return this.p.versions.length; return [...r].sort((a, b) => b.average - a.average || b.v - a.v)[0].v; }
+
   // ---- 6. critique → one targeted revision → keep the stronger cut
   async critiquePhase() {
+    if (this.x.promo && !this.video) return this.reviewPhase();
     this.setState('critiquing');
     const v = this.p.versions.length;
     const file = this.x.versionFiles[v];

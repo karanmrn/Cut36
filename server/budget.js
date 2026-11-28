@@ -5,7 +5,7 @@
 import './util.js';
 
 export const FLOOR = Number(process.env.CUT36_FAL_FLOOR || 75);
-export const RUN_CAP = Number(process.env.CUT36_RUN_CAP || 3.0); // max generation spend per film, USD
+export const RUN_CAP = Number(process.env.CUT36_RUN_CAP || 9.0); // max generation spend per film, USD
 
 // Estimated USD per call, from fal's published prices (api.fal.ai/v1/models/pricing).
 export const COST = {
@@ -13,6 +13,8 @@ export const COST = {
   imageEdit: 0.04,     // nano-banana edit, per image
   video: (seconds) => 0.05 * seconds, // veo 3.1 lite image-to-video, per second
   music: (seconds) => 0.6 * (seconds / 60),
+  // seedance flash: $0.014 per 1000 tokens, tokens = width × height × 24 fps × seconds / 1024 (9:16)
+  referenceVideo: (seconds, resolution = '720p') => 0.014 * ((resolution === '480p' ? 480 * 854 : 720 * 1280) * 24 * seconds) / 1024 / 1000 * 1.15,
   tts: (chars) => 0.05 * (chars / 1000),
   stt: 0.02,
   llm: 0.03,           // typical reasoning call through the router

@@ -15,6 +15,7 @@ export const FAL_MODELS = {
   music: process.env.CUT36_FAL_MUSIC || 'elevenlabs/music/v2.5',
   sfx: process.env.CUT36_FAL_SFX || 'elevenlabs/sound-effects/v3',
   tts: process.env.CUT36_FAL_TTS || 'fal-ai/elevenlabs/tts/turbo-v2.5',
+  referenceVideo: process.env.CUT36_FAL_R2V || 'bytedance/seedance-2.5/flash/reference-to-video',
 };
 
 let configured = false;
@@ -164,4 +165,19 @@ export async function genSpeech(text, outFile, { voice = 'Jessica', onStatus } =
     }
   } catch { words = null; }
   return { file: outFile, words, requestId: r.requestId, model: FAL_MODELS.tts, voice, cached: r.cached, ms: r.ms };
+}
+
+
+/**
+ * Reference-to-video: "here is the edit I admire, here is my product — make my version".
+ * videos / images / audios are local files or URLs; refer to them in the prompt as @Video1, @Image1, @Audio1.
+ */
+export async function genReferenceVideo({ prompt, videos = [], images = [], audios = [], duration = 12, resolution = '720p', audio = true }, outFile, { onStatus } = {}) {
+  const up = (f) => (/^https?:/.test(f) ? f : falUpload(f));
+  const [video_urls, image_urls, audio_urls] = await Promise.all([Promise.all(videos.map(up)), Promise.all(images.slice(0, 9).map(up)), Promise.all(audios.map(up))]);
+  const secs = Math.max(4, Math.min(30, Math.round(duration)));
+  const input = { prompt, ...(video_urls.length ? { video_urls } : {}), ...(image_urls.length ? { image_urls } : {}), ...(audio_urls.length ? { audio_urls } : {}), duration: String(secs), aspect_ratio: '9:16', resolution, generate_audio: audio, task: 'reference' };
+  const r = await falRun(FAL_MODELS.referenceVideo, input, { onStatus, cost: COST.referenceVideo(secs, resolution), what: `a ${secs}s reference-to-video film` });
+  await download(r.data.video.url, outFile);
+  return { file: outFile, url: r.data.video.url, requestId: r.requestId, model: FAL_MODELS.referenceVideo, seconds: secs, cached: r.cached, ms: r.ms };
 }
