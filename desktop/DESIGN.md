@@ -50,3 +50,9 @@ Store the run's input snapshot, reference choices, decisions and each draft with
 2. **Team handoff.** Run each adapter against one shared post. Trace an audience finding and a format finding to one specific shot decision. Exercise incomplete comments and a missing trend metric.
 3. **Live FirstMate bridge.** Submit a real scout assignment, capture its task ID, show its observed state and ingest the actual report. Reopen the project while it is running and reconnect to the same assignment.
 4. **First film.** Generate only missing material, assemble it with FFmpeg, then show a timecoded critique and revised export. Verify that reopening the run recovers its chosen reference, both exports and the evidence behind the edit.
+
+## Director workspace composition
+
+Keep the film list on a narrow persistent rail. The working area has two states: a brief addressed to the director and a reference dossier. Give the actual frame the dominant column, and align its title, source and editing notes to a common left edge. Reserve one accent for the current selection and primary action. A director can revise the brief with the previous inputs intact. Saving a new pass preserves the original.
+
+Grok Bot's focused artifact viewer and return path inform the dossier. OpenBot's interactive results inform the playable response. The Swiss International Style supplies the typographic grid, asymmetric composition and sans serif hierarchy. [Swiss National Library](https://www.nb.admin.ch/en/the-international-style-1950-1970) · [OpenBot](https://github.com/CopilotKit/OpenBot)
