@@ -39,7 +39,6 @@ private enum Desk: String, CaseIterable {
 }
 
 final class Composer: ObservableObject {
-    @Published var autoRenderID: UUID?
     @Published fileprivate var desk = Desk.director
     private let defaults: UserDefaults
     @Published private(set) var revisionID: UUID?
@@ -144,7 +143,7 @@ struct Workspace: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(studio.runs) { run in
-                            Button { studio.currentID = run.id; composer.desk = DeliveryView.hasFinishedCut(run) ? .editor : .director } label: {
+                            Button { studio.currentID = run.id; composer.desk = (run.requestedRender == true || DeliveryView.hasFinishedCut(run)) ? .editor : .director } label: {
                                 HStack(spacing: 10) {
                                     Rectangle().fill(studio.currentID == run.id ? signal : .clear).frame(width: 3)
                                     VStack(alignment: .leading, spacing: 4) {
@@ -184,7 +183,7 @@ struct Workspace: View {
                                 }
                             } else if let film {
                                 Text(film.title).font(.title2.bold())
-                                DeliveryView(film: film, autoGenerate: composer.autoRenderID == film.id).id(film.id)
+                                DeliveryView(film: film, autoGenerate: film.requestedRender == true).id(film.id)
                                 DisclosureGroup("Reference and editing notes") {
                                     VStack(alignment: .leading, spacing: 10) {
                                         Text(film.reference.title).font(.headline)
@@ -243,10 +242,11 @@ struct Workspace: View {
                                 Text("Turn a line of copy into an eight-second, silent motion poster. Your words become the titles on screen.")
                                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
-                            TextField("Describe your film…", text: $composer.brief, axis: .vertical)
+                            TextField("Write the words you want on screen…", text: $composer.brief, axis: .vertical)
                                 .focused($editingBrief)
                                 .lineLimit(3...8).textFieldStyle(.plain).font(.title3).padding(16)
                                 .background(.white, in: RoundedRectangle(cornerRadius: 4))
+                            Text("Poster copy · \(composer.brief.utf16.count)/220").font(.caption.monospacedDigit()).foregroundStyle(composer.brief.utf16.count > 220 ? signal : .secondary)
                             if let original, original.usesPinnedReference {
                                 Toggle("Keep pinned Reel · \(original.reference.title)", isOn: $composer.keepPin)
                             }
@@ -278,6 +278,7 @@ struct Workspace: View {
                                     Label("Make first cut", systemImage: "play.fill")
                                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
                                     .keyboardShortcut(.return, modifiers: .command)
+                                    .disabled(composer.brief.utf16.count > 220)
                                     .disabled(composer.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             if let error = studio.status { Text(error).foregroundStyle(signal) }
@@ -311,14 +312,13 @@ struct Workspace: View {
             .background(paper)
         }.tint(signal)
         .onAppear {
-            if let film, DeliveryView.hasFinishedCut(film) { composer.desk = .editor }
+            if let film, film.requestedRender == true || DeliveryView.hasFinishedCut(film) { composer.desk = .editor }
         }
     }
     private func submit(render: Bool) {
-        studio.create(composer.brief, format: composer.format, music: composer.music, revising: original, keepPin: composer.keepPin)
-        guard let id = studio.currentID else { return }
+        studio.create(composer.brief, format: composer.format, music: composer.music, revising: original, keepPin: composer.keepPin, render: render)
+        guard studio.currentID != nil else { return }
         composer.load(nil)
-        composer.autoRenderID = render ? id : nil
         composer.desk = render ? .editor : .director
     }
 

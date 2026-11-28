@@ -18,6 +18,7 @@ enum OriginalCut {
     static func render(brief: String, format: String, to destination: URL) async throws {
         let text = brief.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Failure("Enter a brief before creating a cut.") }
+        guard text.utf16.count <= 220 else { throw Failure("Poster copy must fit in 220 characters. Revise the brief to shorten it.") }
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".\(UUID()).mp4")
         defer { try? FileManager.default.removeItem(at: staging) }
@@ -81,9 +82,7 @@ enum OriginalCut {
         let paper = CGColor(red: 0.98, green: 0.96, blue: 0.89, alpha: 1)
 
         init(text: String, format: String) {
-            let topic = text.replacingOccurrences(of: #"(?i)^(?:(?:make|create|generate|design)\s+(?:an?\s+)?(?:short |launch |product )?(?:video|film|clip)\s+(?:about|for|showing)\s+|show me\s+|show\s+|explain\s+)"#, with: "", options: .regularExpression)
-            let cleaned = topic.prefix(220).trimmingCharacters(in: .whitespacesAndNewlines)
-            let copy = cleaned.isEmpty ? text : cleaned
+            let copy = text
             // Keep clauses together, so a reveal never opens on half a phrase.
             let segmented = copy.replacingOccurrences(
                 of: #"(?i)\s+(?=from\s|then\s|with\s|into\s)|[,;.!?]+\s+"#,

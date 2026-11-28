@@ -157,7 +157,7 @@ final class PhoneCompanion: ObservableObject {
             guard fields["content-type"]?.hasPrefix("application/json") == true,
                   let form = try? JSONDecoder().decode([String: String].self, from: body),
                   let brief = form["brief"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !brief.isEmpty, brief.count <= 1000 else { reply(connection, 400); return }
+                  !brief.isEmpty, brief.utf16.count <= 220 else { reply(connection, 400); return }
             guard task == nil else { reply(connection, 409); return }
             guard let studio else { reply(connection, 503); return }
             if jobs.count >= 64 { reply(connection, 429); return }

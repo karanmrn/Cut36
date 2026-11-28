@@ -24,6 +24,7 @@ struct FilmRun: Identifiable, Codable, Hashable {
     var familyID: UUID?
     var pass: Int?
     var pinned: Bool?
+    var requestedRender: Bool?
 
     var usesPinnedReference: Bool {
         // Earlier releases recorded manual selection only in the rationale.
@@ -84,7 +85,7 @@ final class Studio: ObservableObject {
         return media
     }
 
-    func create(_ brief: String, format: String, music: String = "", revising original: FilmRun? = nil, keepPin: Bool = true) {
+    func create(_ brief: String, format: String, music: String = "", revising original: FilmRun? = nil, keepPin: Bool = true, render: Bool = false) {
         let prompt = brief.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { status = "Enter a creative brief."; return }
         guard historyIsReadable else { return }
@@ -94,7 +95,7 @@ final class Studio: ObservableObject {
         if let original, original.usesPinnedReference, keepPin {
             let run = FilmRun(id: UUID(), title: String(prompt.prefix(64)), brief: prompt, format: format,
                               createdAt: Date(), reference: original.reference, music: track.isEmpty ? nil : track,
-                              matchReason: "Kept your pinned reference for this pass.", pinned: true)
+                              matchReason: "Kept your pinned reference for this pass.", pinned: true, requestedRender: render)
             save(run, following: original)
             return
         }
@@ -145,7 +146,7 @@ final class Studio: ObservableObject {
 
         let run = FilmRun(id: UUID(), title: String(prompt.prefix(64)), brief: prompt, format: format,
                           createdAt: Date(), reference: selected, music: track.isEmpty ? nil : track,
-                          matchReason: notes.joined(separator: " "))
+                          matchReason: notes.joined(separator: " "), requestedRender: render)
         save(run, following: original)
     }
 
