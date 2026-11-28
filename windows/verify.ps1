@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $target = Join-Path $env:RUNNER_TEMP 'Installed Cut36'
 $exe = Join-Path $PSScriptRoot 'dist/Cut36-Windows-x64.exe'
-$install = Start-Process $exe -ArgumentList @('/VERYSILENT','/NORESTART',"/DIR=`"$target`"") -Wait -PassThru
+$install = Start-Process $exe -ArgumentList @('/S',"/D=$target") -Wait -PassThru
 if ($install.ExitCode) { throw "Installer exited $($install.ExitCode)" }
 $proof = Join-Path $env:RUNNER_TEMP 'cut36-studio-check.txt'
 $check = Start-Process "$target/Cut36.exe" -ArgumentList @('--verify-install', "`"$proof`"") -Wait -PassThru

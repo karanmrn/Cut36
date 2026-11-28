@@ -41,7 +41,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Revision must be in the approved harness main branch' }
           git -C harness-source checkout --detach $env:HARNESS_REF
           if ($LASTEXITCODE) { throw 'Could not check out source' }
-          ./windows/package.ps1 -HarnessRoot "$pwd/harness-source"
+          if (!(Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          }
+          python windows/build.py harness-source --ref $env:HARNESS_REF
       - name: Exercise a fresh per-user installation
         shell: pwsh
         run: ./windows/verify.ps1

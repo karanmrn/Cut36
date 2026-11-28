@@ -19,6 +19,7 @@ internal sealed class Launcher : Form
     private Launcher()
     {
         Text = "Cut36";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         ClientSize = new Size(506, 320);
         MinimumSize = MaximumSize = Size;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -86,6 +87,13 @@ internal sealed class Launcher : Form
         return uri;
     }
 
+    private static async void DrainOutput(StreamReader output)
+    {
+        try { while (await output.ReadLineAsync() != null) { } }
+        catch (IOException) { }
+        catch (ObjectDisposedException) { }
+    }
+
     private async Task LaunchStudio()
     {
         start.Enabled = false;
@@ -95,6 +103,7 @@ internal sealed class Launcher : Form
             server = StartServer(key.Text);
             key.Clear();
             Uri uri = await Ready(server);
+            DrainOutput(server.StandardOutput);
             string edge = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe");
             if (!File.Exists(edge)) edge = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft\Edge\Application\msedge.exe");
             if (File.Exists(edge))
@@ -102,6 +111,7 @@ internal sealed class Launcher : Form
                 string profile = Path.Combine(Data, "StudioWindow");
                 var info = new ProcessStartInfo(edge, "--no-first-run --app=\"" + uri + "\" --user-data-dir=\"" + profile + "\"");
                 info.UseShellExecute = false;
+                info.EnvironmentVariables.Remove("FAL_KEY");
                 browser = Process.Start(info);
                 status.Text = "Studio is running. Closing Cut36 ends this session.";
                 WindowState = FormWindowState.Minimized;
@@ -161,7 +171,16 @@ internal sealed class Launcher : Form
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new Launcher());
+        bool first;
+        using (var mutex = new System.Threading.Mutex(true, @"Local\Cut36-Film-Studio-Launch", out first))
+        {
+            if (!first)
+            {
+                MessageBox.Show("Cut36 is already open. Select its studio window from the taskbar.", "Cut36");
+                return 0;
+            }
+            Application.Run(new Launcher());
+        }
         return 0;
     }
 }
