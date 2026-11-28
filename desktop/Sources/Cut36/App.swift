@@ -144,7 +144,7 @@ struct Workspace: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(studio.runs) { run in
-                            Button { studio.currentID = run.id; if desk == .scout { composer.desk = .director } } label: {
+                            Button { studio.currentID = run.id; composer.desk = DeliveryView.hasFinishedCut(run) ? .editor : .director } label: {
                                 HStack(spacing: 10) {
                                     Rectangle().fill(studio.currentID == run.id ? signal : .clear).frame(width: 3)
                                     VStack(alignment: .leading, spacing: 4) {
@@ -233,14 +233,14 @@ struct Workspace: View {
                         Button("Open screening room") { composer.desk = .editor }
                         Button("Revise brief") { composer.startRevision(film); studio.currentID = nil }
                             .buttonStyle(.borderedProminent)
-                    }.padding(16)
+                    }.controlSize(.large).padding(16)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
                             Text("Film studio  /  Local production").font(.caption.monospaced()).foregroundStyle(.secondary)
                             Text(composer.revisionID == nil ? "What are we making?" : "Revise your brief").font(.system(size: 44, weight: .bold)).tracking(-2)
                             if composer.revisionID == nil {
-                                Text("Start with one idea. Make a motion-graphics cut on this Mac, or explore a reference first.")
+                                Text("Turn a line of copy into an eight-second, silent motion poster. Your words become the titles on screen.")
                                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                             TextField("Describe your film…", text: $composer.brief, axis: .vertical)
@@ -272,31 +272,33 @@ struct Workspace: View {
                                 Button(composer.options ? "Hide options" : "Music or format…") { composer.options.toggle() }
                                 Spacer()
                                 Button("Preview reference") { submit(render: false) }
+                                    .buttonStyle(.link)
                                     .disabled(composer.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                                 Button { submit(render: true) } label: {
                                     Label("Make first cut", systemImage: "play.fill")
-                                }.buttonStyle(.borderedProminent).controlSize(.large)
+                                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
                                     .keyboardShortcut(.return, modifiers: .command)
                                     .disabled(composer.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             if let error = studio.status { Text(error).foregroundStyle(signal) }
-                            if composer.revisionID == nil && composer.brief.isEmpty && studio.references.contains(where: { $0.id == "DgNncIuxUZg" }) {
+                            if composer.revisionID == nil && composer.brief.isEmpty {
                                 Divider()
                                 HStack(alignment: .center, spacing: 16) {
                                     HStack(spacing: 2) {
                                         ForEach(0..<3) { index in
-                                            if let url = Bundle.module.url(forResource: "drill-\(index)", withExtension: "jpg"),
+                                            if let url = Bundle.module.url(forResource: "launch-\(index)", withExtension: "jpg"),
                                                let frame = NSImage(contentsOf: url) {
-                                                Image(nsImage: frame).resizable().scaledToFit().frame(height: 84)
+                                                Image(nsImage: frame).resizable().scaledToFit().frame(height: 116)
                                             }
                                         }
                                     }.accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 8) {
-                                        Text("Try a motion graphics brief").font(.headline)
-                                        Text("Show how a cordless drill works, from the trigger to the gears.")
+                                        Text("After-hours bakery launch").font(.headline)
+                                        Text("After hours. Fresh bread. Doors open at eight.")
                                             .fixedSize(horizontal: false, vertical: true)
                                         Button("Use this brief") {
-                                            composer.brief = "Show how a cordless drill works, from the trigger to the gears."
+                                            composer.brief = "After hours. Fresh bread. Doors open at eight."
+                                            composer.format = "Launch"
                                             editingBrief = true
                                         }
                                     }
@@ -308,6 +310,9 @@ struct Workspace: View {
             }.frame(maxWidth: .infinity,maxHeight: .infinity,alignment: .topLeading)
             .background(paper)
         }.tint(signal)
+        .onAppear {
+            if let film, DeliveryView.hasFinishedCut(film) { composer.desk = .editor }
+        }
     }
     private func submit(render: Bool) {
         studio.create(composer.brief, format: composer.format, music: composer.music, revising: original, keepPin: composer.keepPin)
@@ -333,6 +338,8 @@ final class Playback: ObservableObject {
 
 struct ReferencePlayer: View {
     let url: URL?
+    var autoPlay = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var playback = Playback()
     var body: some View {
         Group {
@@ -341,7 +348,11 @@ struct ReferencePlayer: View {
         }
         .frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { available, _ in max(300, min(720, available * 0.72)) }.background(.black, in: RoundedRectangle(cornerRadius: 3))
         .onAppear {
-            if let url { playback.player = AVPlayer(url: url) }
+            if playback.player == nil, let url {
+                let player = AVPlayer(url: url)
+                playback.player = player
+                if autoPlay && !reduceMotion { player.play() }
+            }
         }
         .onDisappear { playback.player?.pause() }
     }
