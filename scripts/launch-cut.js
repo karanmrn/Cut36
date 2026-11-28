@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The launch cut: a voiceless, music-driven finish of a generated film, at the footage's own resolution.
-//   node scripts/launch-cut.js <project id> --name "LOUIS VUITTON" [--line "…"] [--url "…"] [--out file.mp4] [--hold 3.2]
+//   node scripts/launch-cut.js <project id> --name "LOUIS VUITTON" [--line "…"] [--url "…"] [--out file.mp4] [--hold 3.2] [--end seconds]
 // Picture: the generated master with the model's dark fade-through frames at shot changes removed.
 // Ending: the last frame held and dimmed, the name set small, wide-tracked and centred over it — no card, no button.
 // Sound: the project's music with the film's own natural sound underneath. No generation, no spend.
@@ -52,10 +52,13 @@ const spacer = ['(', '-size', `10x${Math.round(34 * k)}`, 'xc:none', ')'];
 await run('magick', [...parts.flatMap((p, i) => (i ? [...spacer, ...p] : p)), '-gravity', 'center', '-background', 'none', '-append', mark]);
 
 // ---- 3. assemble: clean picture → last frame held and dimmed under the wordmark; music over the film's own sound; fine grain
-const D = (await probe(clean)).duration; const hold = Number(opt('hold', 3.2)); const total = D + hold;
+// --end <seconds>: stop the picture there (to drop a last shot that carries generated lettering or any other tell) and hold that frame instead
+let pic = clean; const endAt = Number(opt('end', 0));
+if (endAt > 1 && endAt < meta.duration - 0.1) { pic = path.join(work, 'master-trim.mp4'); await run('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', clean, '-t', String(endAt), '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', pic]); console.log(`picture ends at ${endAt}s`); }
+const D = (await probe(pic)).duration; const hold = Number(opt('hold', 3.2)); const total = D + hold;
 const music = x.musicFile?.file && fs.existsSync(x.musicFile.file) ? x.musicFile.file : (fs.readdirSync(path.join(dir, 'audio')).filter((f) => /^music-.*\.mp3$/.test(f)).map((f) => path.join(dir, 'audio', f))[0] || null);
 const out = path.resolve(opt('out', path.join('outputs', id, 'launch-cut.mp4'))); ensureDir(path.dirname(out));
-const inputs = ['-i', clean, '-loop', '1', '-t', String(hold), '-i', mark]; if (music) inputs.push('-stream_loop', '-1', '-i', music);
+const inputs = ['-i', pic, '-loop', '1', '-t', String(hold), '-i', mark]; if (music) inputs.push('-stream_loop', '-1', '-i', music);
 const fc = [
   `[0:v]fps=${fps},format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=${hold}[pic]`,
   `color=black:s=${W}x${H}:r=${fps}:d=${total.toFixed(3)},format=rgba,colorchannelmixer=aa=0.58,fade=t=in:st=${(D - 0.25).toFixed(3)}:d=1.1:alpha=1[dim]`,
