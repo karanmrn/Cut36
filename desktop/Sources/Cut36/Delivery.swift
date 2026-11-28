@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 @MainActor
 private final class Delivery: ObservableObject {
+    private static var rendersInFlight: [UUID: Task<Void, Error>] = [:]
+    @Published var rendering = false
     @Published var movie: URL?
     @Published var notice = ""
     @Published var caption: String {
@@ -42,6 +44,28 @@ private final class Delivery: ObservableObject {
         try JSONEncoder().encode(film).write(to: file, options: .atomic)
     }
 
+    func generate(_ film: FilmRun) async {
+        guard !rendering else { return }
+        rendering = true
+        notice = ""
+        defer { rendering = false }
+        do {
+            if let pending = Self.rendersInFlight[film.id] {
+                try await pending.value
+            } else {
+                try prepare(film)
+                let destination = renders.appendingPathComponent("Cut36-\(UUID().uuidString.prefix(8)).mp4")
+                let job = Task {
+                    try await OriginalCut.render(brief: film.brief, format: film.reference.category, to: destination)
+                }
+                Self.rendersInFlight[film.id] = job
+                defer { Self.rendersInFlight[film.id] = nil }
+                try await job.value
+            }
+            refresh()
+        } catch { notice = error.localizedDescription }
+    }
+
     func attach(_ film: FilmRun) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
@@ -59,9 +83,11 @@ private final class Delivery: ObservableObject {
 
 struct DeliveryView: View {
     let film: FilmRun
+    let autoGenerate: Bool
     @StateObject private var delivery: Delivery
 
-    init(film: FilmRun) {
+    init(film: FilmRun, autoGenerate: Bool = false) {
+        self.autoGenerate = autoGenerate
         self.film = film
         _delivery = StateObject(wrappedValue: Delivery(film: film))
     }
@@ -69,7 +95,12 @@ struct DeliveryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Divider()
-            Text("Finished cut").font(.title2.bold())
+            if delivery.rendering {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Rendering your portrait cut…").font(.headline)
+                }.padding(.vertical, 12)
+            }
             if let movie = delivery.movie {
                 ReferencePlayer(url: movie).id(movie)
                 Text("Post caption").font(.headline)
@@ -95,10 +126,16 @@ struct DeliveryView: View {
                     }
                 }
             } else {
-                Text("Add your finished video to preview it, write its caption and share it.").foregroundStyle(.secondary)
+                if !delivery.rendering {
+                    Text("Turn your brief into an eight-second kinetic type film.").font(.title3)
+                    Text("Portrait · 720 × 1280 · Silent MP4").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Button { Task { await delivery.generate(film) } } label: {
+                        Label("Generate cut", systemImage: "play.fill")
+                    }.buttonStyle(.borderedProminent).controlSize(.large)
+                }
             }
             HStack {
-                Button(delivery.movie == nil ? "Add finished video…" : "Add another cut…") { delivery.attach(film) }
+                Button("Import a finished cut…") { delivery.attach(film) }
                 Button("Open render project") {
                     do {
                         try delivery.prepare(film)
@@ -108,6 +145,9 @@ struct DeliveryView: View {
             }
             if !delivery.notice.isEmpty { Text(delivery.notice).font(.callout) }
         }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in delivery.refresh() }
-        .onAppear { delivery.refresh() }
+        .task {
+            delivery.refresh()
+            if autoGenerate && delivery.movie == nil { await delivery.generate(film) }
+        }
     }
 }
