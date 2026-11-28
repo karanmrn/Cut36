@@ -13,12 +13,25 @@ scratch=${CUT36_BUILD_DIR:-"$desktop/.build/distribution"}
 build() {
   swift build --package-path "$desktop" --configuration release --arch arm64 --arch x86_64 --scratch-path "$scratch" "$@"
 }
-build
-bin=$(build --show-bin-path)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Cut36.app"
 resources="$app/Contents/Resources"
+ref=${CUT36_HARNESS_REF:?Set CUT36_HARNESS_REF to an approved full commit SHA on harness main}
+case "$ref" in *[!0-9a-f]*|'') exit 2 ;; esac
+[ "${#ref}" = 40 ] || exit 2
+git init -q --bare "$stage/source"
+git -C "$stage/source" fetch --quiet https://github.com/karanmrn/no-slop-allowed.git refs/heads/main
+git -C "$stage/source" merge-base --is-ancestor "$ref" FETCH_HEAD
+git -C "$stage/source" archive -o "$stage/runtime.tar" "$ref" -- studio.py run.py requirements.txt \
+  'cut36/*.py' cut36/discovery_catalogue.json 'briefs/*.md' \
+  studio_web/index.html studio_web/studio.css studio_web/studio.js
+mkdir -p "$resources/competition"
+tar -xf "$stage/runtime.tar" -C "$resources/competition"
+echo "$ref" > "$resources/competition/REVISION"
+cp "$desktop/distribution/prepare-runtime.sh" "$resources/"
+build
+bin=$(build --show-bin-path)
 mkdir -p "$app/Contents/MacOS" "$resources/checkout/references"
 cp "$desktop/distribution/Cut36.icns" "$resources/"
 cp "$bin/Cut36" "$app/Contents/MacOS/"

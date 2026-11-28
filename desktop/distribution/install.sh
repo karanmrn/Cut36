@@ -20,8 +20,12 @@ trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 app="$destination/Cut36.app"
 
-curl --fail --location --silent --show-error --retry 3 \
+if [ -n "${CUT36_INSTALL_ZIP:-}" ]; then
+  cp "$CUT36_INSTALL_ZIP" "$stage/app.zip"
+else
+  curl --fail --location --silent --show-error --retry 3 \
   "https://github.com/karanmrn/Cut36/releases/download/$version/Cut36-macOS.zip" -o "$stage/app.zip"
+fi
 actual=$(shasum -a 256 "$stage/app.zip" | cut -d ' ' -f 1)
 if [ "$actual" != "$digest" ]; then
   echo 'Download checksum failed. Run the installer again.' >&2
@@ -45,4 +49,9 @@ if ! mv "$stage/Cut36.app" "$app"; then
   exit 1
 fi
 echo "Installed Cut36 $version in $app"
+resources="$app/Contents/Resources"
+if ! /bin/sh "$resources/prepare-runtime.sh" "$resources/competition"; then
+  echo "Competition studio setup failed. Native Cut36 is installed. Retry when online:" >&2
+  echo "  /bin/sh \"$resources/prepare-runtime.sh\" \"$resources/competition\"" >&2
+fi
 if [ "${CUT36_NO_OPEN:-0}" != 1 ]; then open "$app"; fi
