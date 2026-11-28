@@ -22,7 +22,7 @@ resources="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$resources/checkout/references"
 cp "$desktop/distribution/Cut36.icns" "$resources/"
 cp "$bin/Cut36" "$app/Contents/MacOS/"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Cut36"
+lipo "$app/Contents/MacOS/Cut36" -verify_arch arm64 x86_64
 ditto "$bin/Cut36_Cut36.bundle" "$resources/Cut36_Cut36.bundle"
 cp "$root/references/reel-data.json" "$resources/checkout/references/"
 ditto "$root/references/reels" "$resources/checkout/references/reels"
