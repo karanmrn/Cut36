@@ -1,19 +1,29 @@
 # Cut36
 
-Cut36 is a creative video harness for the **No Slop Allowed** hackathon by 36 Labs and fal. Give one director a brief such as *“Launch my Dalston bakery like a club opening.”* The intended output is a short film, a reference you can play beside it, and a revised cut showing what the crew improved.
+Cut36 is a desktop studio for directing a short film from a brief. Each cut brings its brief, creative decisions, playable film and editable post caption into one workspace.
 
-**Available today:** the pinned FirstMate fork, a GrokBot director charter, ten downloadable reference films, their measured engagement and edit recipes. The native macOS workspace accepts a brief, finds a curated reference and plays it. Live trend connectors and the automated render loop are planned implementation work. [Vision and milestones](vision.md)
+[Download Cut36](https://karanmrn.github.io/no-slop-allowed/) · [Competition repository and judging command](https://github.com/karanmrn/no-slop-allowed) · [Starter films and traces](https://github.com/karanmrn/no-slop-allowed/tree/main/outputs)
 
-## How a brief becomes a film
+## Install
 
-1. **Describe the idea.** The prompt is enough. Add a song to find examples using that recording, choose a format to find comparable edits, or supply both. A creator can also pin a reference or upload their footage.
-2. **Pick a reference.** The scout distinguishes human-led edits, motion graphics and launch films. It finds comparable examples by creative mechanics and music, then compares available engagement. The demo starts with a labelled curated library.
-3. **Plan the shots.** The lead hears independent pitches. Jev classifies audience comments so a specific reaction can inform the first draft. The lead maps the chosen pitch onto the reference's timing, framing, captions and reveal.
-4. **Render and revise.** The producer uses fal for missing visuals. The editor assembles footage, graphics and audio with FFmpeg. The critic watches the actual export, names a timecoded issue, and requests a targeted change. The creator can compare the reference, draft and revision.
+On macOS 14 or newer, download the universal DMG and drag Cut36 to Applications. The Mac build is ad-hoc signed and has not been notarized. The Terminal installer verifies the archive checksum and bundle signature before installing in `~/Applications`.
 
-## Open the desktop prototype
+```sh
+curl -fsSL https://github.com/karanmrn/no-slop-allowed/releases/download/v0.3.0/install.sh | sh
+```
 
-On macOS 14 or newer with Swift 5.9+ installed, run `./desktop/open.sh` from the checkout. Enter a brief, optionally choose a format, and select **Find reference**. Open another film from the sidebar to return to its saved reference. [Desktop design and provider handoffs](desktop/DESIGN.md)
+On 64-bit Windows, download the per-user EXE installer. It includes the Python and FFmpeg runtime. The release is unsigned. [Installers and checksums](https://github.com/karanmrn/no-slop-allowed/releases/tag/v0.3.0)
+
+## Make and share a cut
+
+1. Open a saved cut or start a new brief. The included film lets you try playback and sharing immediately.
+2. Use the composer for your brief. Creative controls accept a reference format, track, evidence, your own source footage or a soundtrack. Generated photographic imagery uses your fal key.
+3. Select the finished cut. Edit its caption and choose **Download MP4**, **Draft on X** or the available system sharing action. X opens with the caption filled in; attach the selected MP4 in the composer before posting.
+4. On a Mac, phone pairing lets a browser on the same trusted network submit a brief and retrieve its cut.
+
+## Run from source
+
+On macOS 14 or newer with Swift 5.9+ installed, run `./desktop/open.sh` from the checkout. [Desktop design and provider handoffs](desktop/DESIGN.md)
 
 ## Start with the crew
 
@@ -45,3 +55,11 @@ Claude Code or Grok can also run in the FirstMate home. Follow its onboarding, r
 The fork is pinned under vendor/firstmate. Cut36 owns the creative workflow in this repository and can advance the pinned fork as the crew integration evolves. The original creators are credited beside each Reel. Available engagement figures are a snapshot from 28 November 2026. Shares, reposts and views in this batch are unknown.
 
 [Team FirstMate fork](https://github.com/karanmrn/firstmate) · [Kun Chen’s upstream FirstMate](https://github.com/kunchenguid/firstmate) · [Hackathon brief](https://luma.com/x0qhqiyl)
+
+## Competition studio runtime (v0.3.0)
+
+The installer prepares the bundled studio under `~/Library/Application Support/Cut36/competition/current`. Run `.venv/bin/python studio.py` from that directory with its `.venv/bin` first on PATH. Generated films persist in the sibling `outputs` directory across upgrades. A separate developer checkout and its virtual environment remain available.
+
+Setup uses Python 3.10+, Pillow 10.1–12.x, ffmpeg and ffprobe. When local tools are unavailable it downloads a checksum-verified Miniforge installer and creates a private conda-forge environment under `~/.cut36`. If bootstrap fails, the native app stays installed and the installer prints the retry command.
+
+To package, set `CUT36_HARNESS_REF` to the full approved commit SHA reachable from the competition repository's main branch and run `desktop/distribution/package.sh v0.3.0 /absolute/output`. To test the generated installer locally, set `CUT36_INSTALL_ZIP` to the generated ZIP, set `HOME` and `CUT36_INSTALL_DIR` to disposable directories, and set `CUT36_NO_OPEN=1`.

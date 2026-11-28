@@ -56,3 +56,9 @@ Store the run's input snapshot, reference choices, decisions and each draft with
 Keep the film list on a narrow persistent rail. The working area has two states: a brief addressed to the director and a reference dossier. Give the actual frame the dominant column, and align its title, source and editing notes to a common left edge. Reserve one accent for the current selection and primary action. A director can revise the brief with the previous inputs intact. Saving a new pass preserves the original.
 
 Grok Bot's focused artifact viewer and return path inform the dossier. OpenBot's interactive results inform the playable response. The Swiss International Style supplies the typographic grid, asymmetric composition and sans serif hierarchy. [Swiss National Library](https://www.nb.admin.ch/en/the-international-style-1950-1970) · [OpenBot](https://github.com/CopilotKit/OpenBot)
+
+### Swiss typography in the desktop app
+
+The Swiss National Library identifies typographic grids, sans serif type, restrained colour and photography as defining features of the International Style. For a film tool, the moving frame supplies the image. Keep its original colour and give it the largest uninterrupted surface. [Swiss National Library, The International style 1950–1970](https://www.nb.admin.ch/en/the-international-style-1950-1970)
+
+Use the same left edge for the reference category, title, player and editing notes. Place the short selection rationale beside the frame on wide windows and beneath it on narrow ones. Set prose in the system sans serif, reserve small monospaced type for metadata, and use vermilion for the selected item and principal action. Keep active music and format choices visible when their editors collapse.
