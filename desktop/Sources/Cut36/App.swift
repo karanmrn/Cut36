@@ -104,7 +104,7 @@ struct ReferencePlayer: View {
     @StateObject private var playback = Playback()
     var body: some View {
         Group {
-            if let player = playback.player { VideoPlayer(player: player) }
+            if let player = playback.player { MovieView(player: player) }
             else { Text("Reference video unavailable in this checkout.") }
         }
         .frame(maxWidth: .infinity).frame(height: 320).background(.black, in: RoundedRectangle(cornerRadius: 12))
@@ -112,5 +112,27 @@ struct ReferencePlayer: View {
             if let url { playback.player = AVPlayer(url: url) }
         }
         .onDisappear { playback.player?.pause() }
+    }
+}
+
+/// Host the native macOS player directly so opening a saved film also works
+/// on systems where the AVKit SwiftUI overlay fails during view creation.
+private struct MovieView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
+        view.player?.pause()
+        view.player = nil
     }
 }
