@@ -1,0 +1,3 @@
+[submodule "vendor/firstmate"]
+	path = vendor/firstmate
+	url = https://github.com/karanmrn/firstmate.git

@@ -1,0 +1,43 @@
+# Cut36
+
+Cut36 is a creative video harness for the **No Slop Allowed** hackathon by 36 Labs and fal. Give one director a brief such as *“Launch my Dalston bakery like a club opening.”* The intended output is a short film, a reference you can play beside it, and a revised cut showing what the crew improved.
+
+**Available today:** the pinned FirstMate fork, a GrokBot director charter, ten downloadable reference films, their measured engagement and edit recipes. The prompt UI, live trend connectors and automated render loop are planned implementation work. [Vision and milestones](vision.md)
+
+## How a brief becomes a film
+
+1. **Describe the idea.** The prompt is enough. Add a song to find examples using that recording, choose a format to find comparable edits, or supply both. A creator can also pin a reference or upload their footage.
+2. **Pick a reference.** The scout distinguishes human-led edits, motion graphics and launch films. It finds comparable examples by creative mechanics and music, then compares available engagement. The demo starts with a labelled curated library.
+3. **Plan the shots.** The lead hears independent pitches. Jev classifies audience comments so a specific reaction can inform the first draft. The lead maps the chosen pitch onto the reference's timing, framing, captions and reveal.
+4. **Render and revise.** The producer uses fal for missing visuals. The editor assembles footage, graphics and audio with FFmpeg. The critic watches the actual export, names a timecoded issue, and requests a targeted change. The creator can compare the reference, draft and revision.
+
+## Start with the crew
+
+Clone with the submodule to get the same FirstMate revision as the team.
+
+~~~sh
+git clone --recurse-submodules https://github.com/karanmrn/Cut36.git
+cd Cut36
+# For an existing clone
+git submodule update --init --recursive
+cd vendor/firstmate
+codex
+~~~
+
+Claude Code or Grok can also run in the FirstMate home. Follow its onboarding, register the Cut36 checkout two directories above as the project, then give the director this first task:
+
+> Read ../../GROK_BOT.md and ../../skills.md. Run the drill-001 scout assignment using ../../references. Return the chosen reference and the edit decisions that transfer to the new brief.
+
+| Team resource | What it contains |
+|---|---|
+| [Vision](vision.md) | User experience, discovery rules, milestones and demo acceptance criteria |
+| [Crew playbook](skills.md) | Role boundaries, handoffs, asset records and critique criteria |
+| [Cut36 GrokBot charter](GROK_BOT.md) | Director instructions and a first scout assignment |
+| [Reference catalogue](references/catalogue.md) | Ten credited originals, local MP4 links, classifications and recreation directions |
+| [Reference data](references/reel-data.json) | Source URLs, audio labels, duration, dimensions, candidate cuts and observed counts |
+| [Visual contact sheet](references/reel-contact-sheet.jpg) | Eight sampled frames per Reel, in catalogue order |
+| [Metric notes](references/metrics-notes.md) | Definitions, availability and limits for ranking references |
+
+The fork is pinned under vendor/firstmate. Cut36 owns the creative workflow in this repository and can advance the pinned fork as the crew integration evolves. The original creators are credited beside each Reel. Available engagement figures are a snapshot from 28 November 2026. Shares, reposts and views in this batch are unknown.
+
+[Team FirstMate fork](https://github.com/karanmrn/firstmate) · [Kun Chen’s upstream FirstMate](https://github.com/kunchenguid/firstmate) · [Hackathon brief](https://luma.com/x0qhqiyl)
