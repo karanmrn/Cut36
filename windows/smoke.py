@@ -27,7 +27,7 @@ def main():
             assert origin.startswith("http://127.0.0.1:")
             with urlopen(origin + "/preview.mp4") as sample:
                 assert sample.read(8)[4:] == b"ftyp"
-            brief = {"brief": "# Nightshift\nA portable sampler for musicians.", "format": "motion graphics"}
+            brief = {"brief": "# Nightshift\nA portable sampler for musicians."}
             submit = Request(origin + "/api/jobs", data=json.dumps(brief).encode(),
                              headers={"Origin": origin, "Content-Type": "application/json"})
             with urlopen(submit) as result:

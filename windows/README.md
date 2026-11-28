@@ -8,4 +8,4 @@ Open **Cut36 settings** in the Start menu or the notification area to connect a 
 
 `python windows/build.py <path-to-harness-repo>` reads the full commit in [harness-revision.txt](harness-revision.txt) and bundles the tracked runtime from that revision. Building needs curl, Git, Python, NSIS and a C# compiler. On Windows the script uses the .NET Framework compiler. On a cross-build host it uses Mono. Downloaded runtime components are checked against pinned SHA-256 hashes.
 
-The Windows workflow installs the EXE in a temporary directory, exercises the launcher's verification mode and submits a motion-graphics brief to the installed server. The offline test checks playback assets, generation, download and the completed trace.
+The Windows workflow installs the EXE in a temporary directory, exercises the launcher's verification mode and submits an ordinary brief to the installed server with no provider key. The offline test checks playback assets, generation, download and the completed trace.
