@@ -29,6 +29,9 @@ final class Composer: ObservableObject {
     @Published var music = "" {
         didSet { defaults.set(music, forKey: key("music")) }
     }
+    @Published var keepPin = true {
+        didSet { defaults.set(keepPin, forKey: key("keepPin")) }
+    }
     @Published var options = false
 
     init(defaults: UserDefaults = .standard) {
@@ -46,6 +49,7 @@ final class Composer: ObservableObject {
         brief = defaults.string(forKey: key("brief")) ?? film?.brief ?? ""
         format = defaults.string(forKey: key("format")) ?? film?.format ?? "Auto"
         music = defaults.string(forKey: key("music")) ?? film?.music ?? ""
+        keepPin = defaults.object(forKey: key("keepPin")) as? Bool ?? true
         options = format != "Auto" || !music.isEmpty
     }
 
@@ -65,7 +69,7 @@ final class Composer: ObservableObject {
         if let film {
             startRevision(film)
         } else {
-            for field in ["brief", "format", "music"] {
+            for field in ["brief", "format", "music", "keepPin"] {
                 defaults.removeObject(forKey: key(field))
             }
             endRevision()
@@ -77,6 +81,8 @@ struct Workspace: View {
     @ObservedObject var studio: Studio
     @StateObject private var composer = Composer()
     private var film: FilmRun? { studio.runs.first { $0.id == studio.currentID } }
+
+    private var original: FilmRun? { studio.runs.first { $0.id == composer.revisionID } }
 
     var body: some View {
         NavigationSplitView {
@@ -101,7 +107,7 @@ struct Workspace: View {
                                     Rectangle().fill(studio.currentID == run.id ? signal : .clear).frame(width: 3)
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(run.title).lineLimit(2)
-                                        Text(run.reference.category).font(.caption).foregroundStyle(.secondary)
+                                        Text("Pass \(run.pass ?? 1) · \(run.reference.title)").lineLimit(2).font(.caption).foregroundStyle(.secondary)
                                     }.padding(.vertical, 8)
                                     Spacer(minLength: 0)
                                 }.contentShape(Rectangle())
@@ -162,6 +168,9 @@ struct Workspace: View {
                             TextField("Describe your film…", text: $composer.brief, axis: .vertical)
                                 .lineLimit(3...8).textFieldStyle(.plain).font(.title3).padding(16)
                                 .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 4))
+                            if let original, original.usesPinnedReference {
+                                Toggle("Keep pinned Reel · \(original.reference.title)", isOn: $composer.keepPin)
+                            }
                             if composer.options {
                                 TextField("Song title or artist", text: $composer.music)
                                 Picker("Format", selection: $composer.format) {
@@ -183,8 +192,8 @@ struct Workspace: View {
                             HStack {
                                 Button(composer.options ? "Hide options" : "Music or format…") { composer.options.toggle() }
                                 Spacer()
-                                Button("Find reference") {
-                                    studio.create(composer.brief, format: composer.format, music: composer.music)
+                                Button(original?.usesPinnedReference == true && composer.keepPin ? "Save revision" : "Find reference") {
+                                    studio.create(composer.brief, format: composer.format, music: composer.music, revising: original, keepPin: composer.keepPin)
                                     if studio.currentID != nil { composer.load(nil) }
                                 }.buttonStyle(.borderedProminent)
                                     .keyboardShortcut(.return, modifiers: .command)
@@ -219,7 +228,7 @@ struct ReferencePlayer: View {
             if let player = playback.player { MovieView(player: player) }
             else { Text("Reference video unavailable in this checkout.") }
         }
-        .frame(maxWidth: .infinity).frame(height: 320).background(.black, in: RoundedRectangle(cornerRadius: 3))
+        .frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { available, _ in max(300, min(720, available * 0.72)) }.background(.black, in: RoundedRectangle(cornerRadius: 3))
         .onAppear {
             if let url { playback.player = AVPlayer(url: url) }
         }

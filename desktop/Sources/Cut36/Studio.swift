@@ -21,6 +21,14 @@ struct FilmRun: Identifiable, Codable, Hashable {
     let reference: Reference
     let music: String?
     let matchReason: String?
+    var familyID: UUID?
+    var pass: Int?
+    var pinned: Bool?
+
+    var usesPinnedReference: Bool {
+        // Earlier releases recorded manual selection only in the rationale.
+        pinned ?? (matchReason == "You selected this reference from the curated catalogue.")
+    }
 }
 
 @MainActor
@@ -76,11 +84,20 @@ final class Studio: ObservableObject {
         return media
     }
 
-    func create(_ brief: String, format: String, music: String = "") {
+    func create(_ brief: String, format: String, music: String = "", revising original: FilmRun? = nil, keepPin: Bool = true) {
         let prompt = brief.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { status = "Enter a creative brief."; return }
         guard historyIsReadable else { return }
         guard !references.isEmpty else { status = "Load the Cut36 reference catalogue before creating a run."; return }
+
+        let track = music.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let original, original.usesPinnedReference, keepPin {
+            let run = FilmRun(id: UUID(), title: String(prompt.prefix(64)), brief: prompt, format: format,
+                              createdAt: Date(), reference: original.reference, music: track.isEmpty ? nil : track,
+                              matchReason: "Kept your pinned reference for this pass.", pinned: true)
+            save(run, following: original)
+            return
+        }
 
         let label = format.lowercased()
         let filter = ["human", "motion", "launch"].first { label.contains($0) }
@@ -89,7 +106,6 @@ final class Studio: ObservableObject {
         }
         guard !candidates.isEmpty else { status = "No catalogue references match this format."; return }
 
-        let track = music.trimmingCharacters(in: .whitespacesAndNewlines)
         var notes: [String] = []
         if !track.isEmpty {
             let requested = Self.tokens(track)
@@ -130,7 +146,7 @@ final class Studio: ObservableObject {
         let run = FilmRun(id: UUID(), title: String(prompt.prefix(64)), brief: prompt, format: format,
                           createdAt: Date(), reference: selected, music: track.isEmpty ? nil : track,
                           matchReason: notes.joined(separator: " "))
-        save(run)
+        save(run, following: original)
     }
 
     @discardableResult
@@ -144,12 +160,16 @@ final class Studio: ObservableObject {
 
         let updated = FilmRun(id: UUID(), title: run.title, brief: run.brief, format: run.format,
                               createdAt: Date(), reference: selected, music: run.music,
-                              matchReason: "You selected this reference from the curated catalogue.")
-        return save(updated)
+                              matchReason: "You selected this reference from the curated catalogue.", pinned: true)
+        return save(updated, following: run)
     }
 
     @discardableResult
-    private func save(_ run: FilmRun) -> Bool {
+    private func save(_ input: FilmRun, following original: FilmRun?) -> Bool {
+        var run = input
+        run.familyID = original?.familyID ?? original?.id ?? run.id
+        let family = runs.filter { ($0.familyID ?? $0.id) == run.familyID }
+        run.pass = (family.map { $0.pass ?? 1 }.max() ?? 0) + 1
         do {
             let updated = [run] + runs
             try FileManager.default.createDirectory(at: historyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
