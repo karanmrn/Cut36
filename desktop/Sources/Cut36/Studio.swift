@@ -30,7 +30,7 @@ final class Studio: ObservableObject {
     @Published private(set) var status: String?
     private let catalogueDirectory: URL
     private let historyFile: URL
-    private var references: [Reference] = []
+    private(set) var references: [Reference] = []
     private var historyIsReadable = true
     var catalogueCount: Int { references.count }
 
@@ -104,21 +104,52 @@ final class Studio: ObservableObject {
         var terms = Self.tokens(prompt)
         let concepts = [("toothbrush", ["mechanism", "drill"]), ("bakery", ["launch"]), ("founder", ["launch"]), ("talking", ["presenter"]), ("typography", ["glyph"]), ("animated", ["animation"])]
         for (term, related) in concepts where terms.contains(term) { terms.formUnion(related) }
+        func matches(_ item: Reference) -> (heading: Set<String>, description: Set<String>) {
+            let heading = terms.intersection(Self.tokens(item.title + " " + item.category))
+            let description = terms.intersection(Self.tokens(item.essence + " " + item.recipe))
+            return (heading, description)
+        }
         func relevance(_ item: Reference) -> Int {
-            let heading = Self.tokens(item.title + " " + item.category)
-            let description = Self.tokens(item.essence + " " + item.recipe)
-            return 3 * terms.intersection(heading).count + terms.intersection(description).count
+            let matched = matches(item)
+            return 3 * matched.heading.count + matched.description.count
         }
         let selected = candidates.sorted { left, right in
             let leftScore = relevance(left), rightScore = relevance(right)
             return leftScore == rightScore ? left.id < right.id : leftScore > rightScore
         }[0]
         if filter != nil { notes.append("Filtered by \(format).") }
-        notes.append(relevance(selected) > 0 ? "Matched the brief against catalogue titles and editing techniques." : "Used a catalogue fallback with no matching brief terms.")
+        let matched = matches(selected)
+        let cues = matched.heading.sorted() + matched.description.subtracting(matched.heading).sorted()
+        if cues.isEmpty {
+            notes.append("Used a catalogue fallback because none of the brief’s terms matched.")
+        } else {
+            let labels = cues.prefix(3).map { "“\($0)”" }
+            notes.append("This reference matched \(ListFormatter.localizedString(byJoining: labels)) in the catalogue.")
+        }
 
         let run = FilmRun(id: UUID(), title: String(prompt.prefix(64)), brief: prompt, format: format,
                           createdAt: Date(), reference: selected, music: track.isEmpty ? nil : track,
                           matchReason: notes.joined(separator: " "))
+        save(run)
+    }
+
+    @discardableResult
+    func switchReference(for run: FilmRun, to reference: Reference) -> Bool {
+        guard historyIsReadable else { return false }
+        guard let selected = references.first(where: { $0.id == reference.id }) else {
+            status = "This reference is no longer in the catalogue."
+            return false
+        }
+        guard run.reference.id != selected.id else { return true }
+
+        let updated = FilmRun(id: UUID(), title: run.title, brief: run.brief, format: run.format,
+                              createdAt: Date(), reference: selected, music: run.music,
+                              matchReason: "You selected this reference from the curated catalogue.")
+        return save(updated)
+    }
+
+    @discardableResult
+    private func save(_ run: FilmRun) -> Bool {
         do {
             let updated = [run] + runs
             try FileManager.default.createDirectory(at: historyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -126,8 +157,10 @@ final class Studio: ObservableObject {
             runs = updated
             currentID = run.id
             status = nil
+            return true
         } catch {
             status = "Could not save this run: \(error.localizedDescription)"
+            return false
         }
     }
 

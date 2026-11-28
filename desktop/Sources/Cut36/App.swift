@@ -18,22 +18,58 @@ struct Cut36App: App {
 private let signal = Color(red: 1, green: 0.42, blue: 0.28)
 
 final class Composer: ObservableObject {
-    private let defaults = UserDefaults.standard
-    @Published var brief = UserDefaults.standard.string(forKey: "draft.brief") ?? "" {
-        didSet { defaults.set(brief, forKey: "draft.brief") }
+    private let defaults: UserDefaults
+    @Published private(set) var revisionID: UUID?
+    @Published var brief = "" {
+        didSet { defaults.set(brief, forKey: key("brief")) }
     }
-    @Published var format = UserDefaults.standard.string(forKey: "draft.format") ?? "Auto" {
-        didSet { defaults.set(format, forKey: "draft.format") }
+    @Published var format = "Auto" {
+        didSet { defaults.set(format, forKey: key("format")) }
     }
-    @Published var music = UserDefaults.standard.string(forKey: "draft.music") ?? "" {
-        didSet { defaults.set(music, forKey: "draft.music") }
+    @Published var music = "" {
+        didSet { defaults.set(music, forKey: key("music")) }
     }
     @Published var options = false
-    func load(_ film: FilmRun?) {
-        brief = film?.brief ?? ""
-        format = film?.format ?? "Auto"
-        music = film?.music ?? ""
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        revisionID = defaults.string(forKey: "draft.activeRevision").flatMap(UUID.init(uuidString:))
+        restore()
+    }
+
+    private func key(_ field: String) -> String {
+        if let revisionID { return "revision.\(revisionID.uuidString).\(field)" }
+        return "draft.\(field)"
+    }
+
+    private func restore(from film: FilmRun? = nil) {
+        brief = defaults.string(forKey: key("brief")) ?? film?.brief ?? ""
+        format = defaults.string(forKey: key("format")) ?? film?.format ?? "Auto"
+        music = defaults.string(forKey: key("music")) ?? film?.music ?? ""
         options = format != "Auto" || !music.isEmpty
+    }
+
+    func startRevision(_ film: FilmRun) {
+        revisionID = film.id
+        restore(from: film)
+        defaults.set(film.id.uuidString, forKey: "draft.activeRevision")
+    }
+
+    func endRevision() {
+        defaults.removeObject(forKey: "draft.activeRevision")
+        revisionID = nil
+        restore()
+    }
+
+    func load(_ film: FilmRun?) {
+        if let film {
+            startRevision(film)
+        } else {
+            for field in ["brief", "format", "music"] {
+                defaults.removeObject(forKey: key(field))
+            }
+            endRevision()
+        }
     }
 }
 
@@ -50,12 +86,13 @@ struct Workspace: View {
                     Text("Cut36").font(.system(size: 28, weight: .bold)).tracking(-1.4)
                 }
                 Button {
+                    composer.endRevision()
                     studio.currentID = nil
                 } label: {
-                    Label(composer.brief.isEmpty ? "New brief" : "Open draft", systemImage: "square.and.pencil")
+                    Label(composer.revisionID != nil || composer.brief.isEmpty ? "New brief" : "Open draft", systemImage: "square.and.pencil")
                 }.keyboardShortcut("n")
                 Divider()
-                Text("Film library").font(.headline)
+                Text("Saved briefs").font(.headline)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(studio.runs) { run in
@@ -84,29 +121,44 @@ struct Workspace: View {
                 Divider()
                 if let film {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text(film.reference.title).font(.system(size: 32, weight: .semibold)).tracking(-1)
-                            ReferencePlayer(url: studio.referenceURL(film.reference)).id(film.reference.file)
-                            Label("Director’s edit notes", systemImage: "text.alignleft").font(.headline)
-                            Text(film.reference.recipe).textSelection(.enabled)
+                        VStack(alignment: .leading, spacing: 20) {
+                            Text(film.reference.category).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(film.reference.title).font(.system(size: 32, weight: .bold)).tracking(-1)
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .top, spacing: 24) {
+                                    ReferencePlayer(url: studio.referenceURL(film.reference)).frame(minWidth: 240)
+                                    dossier(film).frame(width: 280)
+                                }
+                                VStack(alignment: .leading, spacing: 20) {
+                                    ReferencePlayer(url: studio.referenceURL(film.reference))
+                                    dossier(film)
+                                }
+                            }.id(film.id)
                             Divider()
-                            Text(film.brief).font(.body.italic()).textSelection(.enabled)
-                            if let reason = film.matchReason { Text(reason).font(.callout).foregroundStyle(.secondary) }
-                            if let url = URL(string: film.reference.source) { Link("Original Reel ↗", destination: url) }
-                        }.padding(28).frame(maxWidth: 900, alignment: .leading)
+                            Text("Director’s edit notes").font(.title3.bold())
+                            Text(film.reference.recipe).textSelection(.enabled)
+                            Text("Original brief").font(.headline)
+                            Text(film.brief).textSelection(.enabled)
+                            if let error = studio.status { Text(error).foregroundStyle(signal) }
+                        }.padding(28).frame(maxWidth: 960, alignment: .leading)
                     }
                     Divider()
                     HStack {
-                        Text("Curated reference").foregroundStyle(.secondary)
+                        Menu("Change reference") {
+                            ForEach(studio.references) { reference in
+                                Button(reference.title) { studio.switchReference(for: film, to: reference) }
+                                    .disabled(reference.id == film.reference.id)
+                            }
+                        }.fixedSize()
                         Spacer()
-                        Button("Revise brief") { composer.load(film); studio.currentID = nil }
+                        Button("Revise brief") { composer.startRevision(film); studio.currentID = nil }
                             .buttonStyle(.borderedProminent)
                     }.padding(16)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
-                            Rectangle().fill(signal).frame(width: 56, height: 5)
-                            Text("What are we making?").font(.system(size: 44, weight: .bold)).tracking(-2)
+                            Text("Curated library · \(studio.catalogueCount) references").font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(composer.revisionID == nil ? "What are we making?" : "Revise your brief").font(.system(size: 44, weight: .bold)).tracking(-2)
                             TextField("Describe your film…", text: $composer.brief, axis: .vertical)
                                 .lineLimit(3...8).textFieldStyle(.plain).font(.title3).padding(16)
                                 .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 4))
@@ -115,6 +167,18 @@ struct Workspace: View {
                                 Picker("Format", selection: $composer.format) {
                                     ForEach(["Auto","Human-led","Motion graphics","Launch"], id: \.self) { Text($0) }
                                 }
+                            }
+                            if !composer.music.isEmpty || composer.format != "Auto" {
+                                HStack {
+                                    if !composer.music.isEmpty {
+                                        Button { composer.music = "" } label: { Label(composer.music, systemImage: "xmark.circle") }
+                                            .accessibilityLabel("Remove music: \(composer.music)")
+                                    }
+                                    if composer.format != "Auto" {
+                                        Button { composer.format = "Auto" } label: { Label(composer.format, systemImage: "xmark.circle") }
+                                            .accessibilityLabel("Remove format: \(composer.format)")
+                                    }
+                                }.controlSize(.small)
                             }
                             HStack {
                                 Button(composer.options ? "Hide options" : "Music or format…") { composer.options.toggle() }
@@ -133,6 +197,14 @@ struct Workspace: View {
             }.frame(maxWidth: .infinity,maxHeight: .infinity,alignment: .topLeading)
         }.tint(signal)
     }
+    private func dossier(_ film: FilmRun) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Curated reference").font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text(film.reference.essence).font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            if let reason = film.matchReason { Text(reason).font(.callout).foregroundStyle(.secondary) }
+            if let url = URL(string: film.reference.source) { Link("Original Reel ↗", destination: url) }
+        }
+    }
 }
 
 final class Playback: ObservableObject {
@@ -147,7 +219,7 @@ struct ReferencePlayer: View {
             if let player = playback.player { MovieView(player: player) }
             else { Text("Reference video unavailable in this checkout.") }
         }
-        .frame(maxWidth: .infinity).frame(height: 320).background(.black, in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: .infinity).frame(height: 320).background(.black, in: RoundedRectangle(cornerRadius: 3))
         .onAppear {
             if let url { playback.player = AVPlayer(url: url) }
         }
