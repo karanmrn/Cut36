@@ -185,7 +185,7 @@ struct Workspace: View {
                             } else if let film {
                                 Text(film.title).font(.title2.bold())
                                 Button("Revise this cut") { composer.startRevision(film); composer.desk = .director; studio.currentID = nil }
-                                DeliveryView(film: film, autoGenerate: film.requestedRender == true).id(film.id)
+                                DeliveryView(studio: studio, film: film, autoGenerate: film.requestedRender == true).id(film.id)
                                 DisclosureGroup("Reference and editing notes") {
                                     VStack(alignment: .leading, spacing: 10) {
                                         Text(film.reference.title).font(.headline)

@@ -81,18 +81,49 @@ final class Studio: ObservableObject {
     func recoverHistory() {
         guard !historyIsReadable else { return }
         do {
-            // Re-read first in case the user repaired or replaced the file.
+            let manager = FileManager.default
+            let directory = historyFile.deletingLastPathComponent()
             if let repaired = try? JSONDecoder().decode([FilmRun].self, from: Data(contentsOf: historyFile)) {
                 runs = repaired
-            } else if FileManager.default.fileExists(atPath: historyFile.path) {
-                let backup = historyFile.deletingLastPathComponent().appendingPathComponent("runs-damaged-\(UUID().uuidString).json")
-                try FileManager.default.moveItem(at: historyFile, to: backup)
+            } else {
+                let projects = directory.appendingPathComponent("projects")
+                var recovered: [FilmRun] = []
+                var seen = Set<UUID>()
+                if manager.fileExists(atPath: projects.path) {
+                    for folder in try manager.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil) {
+                        guard let id = UUID(uuidString: folder.lastPathComponent),
+                              let data = try? Data(contentsOf: folder.appendingPathComponent("cut36-brief.json")),
+                              let run = try? JSONDecoder().decode(FilmRun.self, from: data),
+                              run.id == id, seen.insert(id).inserted else { continue }
+                        recovered.append(run)
+                    }
+                }
+                recovered.sort { $0.createdAt > $1.createdAt }
+                if manager.fileExists(atPath: historyFile.path) {
+                    let backup = directory.appendingPathComponent("runs-damaged-\(UUID().uuidString).json")
+                    try manager.copyItem(at: historyFile, to: backup)
+                }
+                try JSONEncoder().encode(recovered).write(to: historyFile, options: .atomic)
+                runs = recovered
             }
+            currentID = runs.first?.id
             historyIsReadable = true
-            status = nil
+            status = "Recovered \(runs.count) saved passes."
         } catch {
             status = "Could not preserve the damaged history: \(error.localizedDescription)"
         }
+    }
+
+    func requestRender(for id: UUID) throws -> FilmRun {
+        guard historyIsReadable, let index = runs.firstIndex(where: { $0.id == id }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if runs[index].requestedRender == true { return runs[index] }
+        var updated = runs
+        updated[index].requestedRender = true
+        try JSONEncoder().encode(updated).write(to: historyFile, options: .atomic)
+        runs = updated
+        return updated[index]
     }
 
     func referenceURL(_ reference: Reference) -> URL? {

@@ -94,6 +94,7 @@ private final class Delivery: ObservableObject {
 
 struct DeliveryView: View {
     let film: FilmRun
+    let studio: Studio
     let autoGenerate: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var delivery: Delivery
@@ -103,7 +104,8 @@ struct DeliveryView: View {
         return Delivery.latestMovie(in: renders) != nil
     }
 
-    init(film: FilmRun, autoGenerate: Bool = false) {
+    init(studio: Studio, film: FilmRun, autoGenerate: Bool = false) {
+        self.studio = studio
         self.autoGenerate = autoGenerate
         self.film = film
         _delivery = StateObject(wrappedValue: Delivery(film: film))
@@ -132,7 +134,12 @@ struct DeliveryView: View {
                 if !delivery.rendering {
                     Text("Turn your brief into an eight-second kinetic type film.").font(.title3)
                     Text("Portrait · 720 × 1280 · Silent MP4").font(.caption.monospaced()).foregroundStyle(.secondary)
-                    Button { Task { await delivery.generate(film) } } label: {
+                    Button {
+                        do {
+                            let requested = try studio.requestRender(for: film.id)
+                            Task { await delivery.generate(requested) }
+                        } catch { delivery.notice = "Could not save the render request: \(error.localizedDescription)" }
+                    } label: {
                         Label("Generate cut", systemImage: "play.fill")
                     }.buttonStyle(.borderedProminent).controlSize(.large)
                 }
