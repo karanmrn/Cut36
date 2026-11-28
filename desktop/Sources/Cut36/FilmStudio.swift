@@ -80,8 +80,27 @@ final class FilmService: ObservableObject {
         busy = true
         defer { busy = false }
         do {
+            let fm = FileManager.default
+            let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                     appropriateFor: nil, create: true)
+                .appendingPathComponent("Cut36", isDirectory: true)
+            try fm.createDirectory(at: support, withIntermediateDirectories: true)
+            let jobs = support.appendingPathComponent("Films", isDirectory: true)
+            // Keep the existing library when upgrading an installation with runtime-local jobs.
+            let managed = environment["CUT36_RUNTIME_DIR"].map { URL(fileURLWithPath: $0) }
+                ?? support.appendingPathComponent("competition")
+            let previous = managed.appendingPathComponent("current/outputs/.studio").resolvingSymlinksInPath()
+            if environment["CUT36_JOBS_DIR"] == nil, !fm.fileExists(atPath: jobs.path),
+               fm.fileExists(atPath: previous.path) {
+                try fm.createSymbolicLink(at: jobs, withDestinationURL: previous)
+            }
             let root = try await rootDirectory()
             var env = environment
+            if env["CUT36_JOBS_DIR"] == nil, Bundle.main.resourceURL.map({
+                fm.fileExists(atPath: $0.appendingPathComponent("competition/REVISION").path)
+            }) == true {
+                env["CUT36_JOBS_DIR"] = jobs.path
+            }
             env["PATH"] = root.appendingPathComponent(".venv/bin").path + ":" + (env["PATH"] ?? "")
             let child = Process()
             child.executableURL = root.appendingPathComponent(".venv/bin/python")
@@ -113,6 +132,24 @@ final class FilmService: ObservableObject {
                 studio.serve_forever()
             """, portFile.path]
             child.currentDirectoryURL = root
+            if env["FAL_KEY"]?.isEmpty != false {
+                // The paired phone submits jobs to this same Mac-owned renderer.
+                let savedKey: String? = await Task.detached {
+                    let lookup = Process()
+                    lookup.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+                    lookup.arguments = ["find-generic-password", "-s", "ai.cut36.fal", "-a", "Cut36", "-w"]
+                    let output = Pipe()
+                    lookup.standardOutput = output
+                    lookup.standardError = FileHandle.nullDevice
+                    do { try lookup.run() } catch { return nil }
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    lookup.waitUntilExit()
+                    guard lookup.terminationStatus == 0 else { return nil }
+                    return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                }.value
+                env["FAL_KEY"] = savedKey
+            }
+            keySet = env["FAL_KEY"]?.isEmpty == false
             child.environment = env
             let input = Pipe()
             child.standardInput = input
@@ -133,7 +170,12 @@ final class FilmService: ObservableObject {
                 if let text = try? String(contentsOf: portFile, encoding: .utf8), let port = UInt16(text),
                    port > 0, let url = URL(string: "http://127.0.0.1:\(port)") {
                     Self.address = url
-                    if await existingService() { connected = true; return }
+                    if await existingService() {
+                        try Data(String(port).utf8).write(to: support.appendingPathComponent("studio-port"),
+                                                         options: .atomic)
+                        connected = true
+                        return
+                    }
                 }
                 if !child.isRunning { break }
                 try await Task.sleep(nanoseconds: 200_000_000)
@@ -160,7 +202,6 @@ private enum StudioFailure: LocalizedError {
 }
 
 private final class HomeState: ObservableObject {
-    @Published var workspace = false
     @Published var credentials = false
     @Published var key = ""
     @Published var keyError = ""
@@ -173,10 +214,8 @@ struct FilmHome: View {
 
     var body: some View {
         Group {
-            if state.workspace {
-                Workspace(studio: studio)
-            } else if service.connected {
-                StudioBrowser(url: FilmService.address)
+            if service.connected {
+                StudioBrowser(url: FilmService.address.appendingPathComponent("chat"))
             } else {
                 VStack(spacing: 14) {
                     if service.busy || service.status.isEmpty { ProgressView() }
@@ -189,7 +228,7 @@ struct FilmHome: View {
             }
         }
         .toolbar {
-            if service.connected && !state.workspace {
+            if service.connected {
                 Button {
                     state.keyError = ""
                     state.credentials = true
@@ -207,7 +246,7 @@ struct FilmHome: View {
                     }.padding(18).frame(width: 300)
                 }
             }
-            Button(state.workspace ? "Film studio" : "Offline workspace") { state.workspace.toggle() }
+            PhonePairingButton(studio: studio)
         }
         .task { await service.connect() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in service.stopOwnedService() }
@@ -228,6 +267,13 @@ private struct StudioBrowser: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
+        if let stored = UserDefaults.standard.string(forKey: "studio.theme"),
+           ["system", "light", "dark"].contains(stored) {
+            config.userContentController.addUserScript(WKUserScript(
+                source: "window.cut36NativeTheme = '\(stored)'",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        config.userContentController.add(context.coordinator, name: "studioTheme")
         let view = WKWebView(frame: .zero, configuration: config)
         view.uiDelegate = context.coordinator
         view.navigationDelegate = context.coordinator
@@ -236,9 +282,18 @@ private struct StudioBrowser: NSViewRepresentable {
     }
     func updateNSView(_ view: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler {
         let origin: URL
         init(origin: URL) { self.origin = origin }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame,
+                  let source = message.frameInfo.request.url,
+                  source.scheme == origin.scheme, source.host == origin.host, source.port == origin.port,
+                  let theme = message.body as? String, ["light", "dark", "system"].contains(theme)
+            else { return }
+            UserDefaults.standard.set(theme, forKey: "studio.theme")
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
