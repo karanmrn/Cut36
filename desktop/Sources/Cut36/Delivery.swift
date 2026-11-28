@@ -174,7 +174,7 @@ struct DeliveryView: View {
                 Label("Share video", systemImage: "square.and.arrow.up")
             }.buttonStyle(.borderedProminent).controlSize(.large)
             HStack {
-                Button("Draft on X") {
+                Button {
                     var parts = URLComponents(string: "https://twitter.com/intent/tweet")
                     parts?.queryItems = [URLQueryItem(name: "text", value: delivery.caption)]
                     if let url = parts?.url {
@@ -182,7 +182,16 @@ struct DeliveryView: View {
                         NSWorkspace.shared.open(url)
                         delivery.notice = "Your caption is in the X draft. Drag the selected video from Finder to attach it."
                     }
-                }
+                } label: {
+                    HStack(spacing: 7) {
+                        if let url = Bundle.module.url(forResource: "x-logo", withExtension: "svg"),
+                           let logo = NSImage(contentsOf: url) {
+                            Image(nsImage: logo).renderingMode(.template).resizable().scaledToFit()
+                                .frame(width: 13, height: 13).accessibilityHidden(true)
+                        }
+                        Text("Draft on X")
+                    }
+                }.controlSize(.large)
                 Button("Copy caption") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(delivery.caption, forType: .string)

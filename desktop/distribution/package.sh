@@ -25,7 +25,7 @@ git -C "$stage/source" fetch --quiet https://github.com/karanmrn/no-slop-allowed
 git -C "$stage/source" merge-base --is-ancestor "$ref" FETCH_HEAD
 git -C "$stage/source" archive -o "$stage/runtime.tar" "$ref" -- studio.py run.py requirements.txt \
   'cut36/*.py' cut36/discovery_catalogue.json 'briefs/*.md' \
-  studio_web/index.html studio_web/studio.css studio_web/studio.js
+  studio_web
 mkdir -p "$resources/competition"
 tar -xf "$stage/runtime.tar" -C "$resources/competition"
 echo "$ref" > "$resources/competition/REVISION"
@@ -59,6 +59,11 @@ PLIST
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$output/Cut36-macOS.zip"
+mkdir "$stage/disk"
+ditto "$app" "$stage/disk/Cut36.app"
+ln -s /Applications "$stage/disk/Applications"
+hdiutil create -ov -fs HFS+ -format UDZO -volname Cut36 -srcfolder "$stage/disk" "$output/Cut36-macOS.dmg"
+hdiutil verify "$output/Cut36-macOS.dmg"
 digest=$(shasum -a 256 "$output/Cut36-macOS.zip" | cut -d ' ' -f 1)
 sed -e "s/@RELEASE_TAG@/$tag/g" -e "s/@ZIP_SHA256@/$digest/g" "$desktop/distribution/install.sh" > "$output/install.sh"
-echo "$digest  Cut36-macOS.zip" > "$output/SHA256SUMS"
+(cd "$output" && shasum -a 256 Cut36-macOS.zip Cut36-macOS.dmg install.sh > SHA256SUMS)

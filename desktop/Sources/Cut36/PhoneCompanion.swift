@@ -21,8 +21,8 @@ final class PhoneCompanion: ObservableObject {
     private var creativeJobs: [UUID: String] = [:]
     private var submitting = false
     private let relay = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
-    private static let origin = "http://127.0.0.1:8765"
-    private static let setup = "On your Mac, choose Open creative studio in Cut36, complete setup and keep the screening room running. Then try again."
+    private static var origin: String { FilmService.address.absoluteString }
+    private static let setup = "On your Mac, choose Open film studio in Cut36, complete setup and keep the screening room running. Then try again."
     private var studio: Studio?
 
     private struct Job {

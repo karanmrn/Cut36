@@ -5,9 +5,10 @@ import AppKit
 @main
 struct Cut36App: App {
     @StateObject private var studio = Studio()
+    @StateObject private var service = FilmService()
     var body: some Scene {
         WindowGroup("Cut36") {
-            Workspace(studio: studio)
+            FilmHome(studio: studio, service: service)
                 .preferredColorScheme(.light)
                 .frame(minWidth: 800, minHeight: 540)
                 .onAppear { NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true) }
