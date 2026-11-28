@@ -2,7 +2,7 @@
 
 Cut36 is a creative video harness for the **No Slop Allowed** hackathon by 36 Labs and fal. Give one director a brief such as *“Launch my Dalston bakery like a club opening.”* The intended output is a short film, a reference you can play beside it, and a revised cut showing what the crew improved.
 
-**Available today:** the pinned FirstMate fork, a GrokBot director charter, ten downloadable reference films, their measured engagement and edit recipes. The prompt UI, live trend connectors and automated render loop are planned implementation work. [Vision and milestones](vision.md)
+**Available today:** the pinned FirstMate fork, a GrokBot director charter, ten downloadable reference films, their measured engagement and edit recipes. The native macOS workspace accepts a brief, finds a curated reference and plays it. Live trend connectors and the automated render loop are planned implementation work. [Vision and milestones](vision.md)
 
 ## How a brief becomes a film
 
@@ -10,6 +10,10 @@ Cut36 is a creative video harness for the **No Slop Allowed** hackathon by 36 La
 2. **Pick a reference.** The scout distinguishes human-led edits, motion graphics and launch films. It finds comparable examples by creative mechanics and music, then compares available engagement. The demo starts with a labelled curated library.
 3. **Plan the shots.** The lead hears independent pitches. Jev classifies audience comments so a specific reaction can inform the first draft. The lead maps the chosen pitch onto the reference's timing, framing, captions and reveal.
 4. **Render and revise.** The producer uses fal for missing visuals. The editor assembles footage, graphics and audio with FFmpeg. The critic watches the actual export, names a timecoded issue, and requests a targeted change. The creator can compare the reference, draft and revision.
+
+## Open the desktop prototype
+
+On macOS 14 or newer with Swift 5.9+ installed, run `./desktop/open.sh` from the checkout. Enter a brief, optionally choose a format, and select **Find reference**. Open another film from the sidebar to return to its saved reference. [Desktop design and provider handoffs](desktop/DESIGN.md)
 
 ## Start with the crew
 
