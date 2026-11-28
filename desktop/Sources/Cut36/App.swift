@@ -75,6 +75,8 @@ final class Composer: ObservableObject {
         options = format != "Auto" || !music.isEmpty
     }
 
+    var hasDraft: Bool { revisionID != nil || !brief.isEmpty }
+
     func startRevision(_ film: FilmRun) {
         revisionID = film.id
         restore(from: film)
@@ -130,10 +132,9 @@ struct Workspace: View {
                 }
                 Button {
                     composer.desk = .director
-                    composer.endRevision()
                     studio.currentID = nil
                 } label: {
-                    Label(composer.revisionID != nil || composer.brief.isEmpty ? "New brief" : "Open draft", systemImage: "square.and.pencil")
+                    Label(composer.hasDraft ? "Resume draft" : "New brief", systemImage: "square.and.pencil")
                 }.keyboardShortcut("n")
                 Divider()
                 Text("Saved briefs").font(.headline)
@@ -183,6 +184,7 @@ struct Workspace: View {
                                 }
                             } else if let film {
                                 Text(film.title).font(.title2.bold())
+                                Button("Revise this cut") { composer.startRevision(film); composer.desk = .director; studio.currentID = nil }
                                 DeliveryView(film: film, autoGenerate: film.requestedRender == true).id(film.id)
                                 DisclosureGroup("Reference and editing notes") {
                                     VStack(alignment: .leading, spacing: 10) {
@@ -242,6 +244,9 @@ struct Workspace: View {
                                 Text("Turn a line of copy into an eight-second, silent motion poster. Your words become the titles on screen.")
                                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
+                            if composer.revisionID != nil {
+                                Button("Switch to new brief") { composer.endRevision() }
+                            }
                             TextField("Write the words you want on screen…", text: $composer.brief, axis: .vertical)
                                 .focused($editingBrief)
                                 .lineLimit(3...8).textFieldStyle(.plain).font(.title3).padding(16)
@@ -282,6 +287,9 @@ struct Workspace: View {
                                     .disabled(composer.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             if let error = studio.status { Text(error).foregroundStyle(signal) }
+                            if !studio.historyIsReadable {
+                                Button("Back up history and recover") { studio.recoverHistory() }
+                            }
                             if composer.revisionID == nil && composer.brief.isEmpty {
                                 Divider()
                                 HStack(alignment: .center, spacing: 16) {
@@ -312,7 +320,8 @@ struct Workspace: View {
             .background(paper)
         }.tint(signal)
         .onAppear {
-            if let film, film.requestedRender == true || DeliveryView.hasFinishedCut(film) { composer.desk = .editor }
+            if composer.hasDraft { studio.currentID = nil; composer.desk = .director }
+            else if let film, film.requestedRender == true || DeliveryView.hasFinishedCut(film) { composer.desk = .editor }
         }
     }
     private func submit(render: Bool) {

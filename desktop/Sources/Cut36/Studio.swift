@@ -40,7 +40,7 @@ final class Studio: ObservableObject {
     private let catalogueDirectory: URL
     private let historyFile: URL
     private(set) var references: [Reference] = []
-    private var historyIsReadable = true
+    @Published private(set) var historyIsReadable = true
     var catalogueCount: Int { references.count }
 
     init(root: URL? = nil, storage: URL? = nil) {
@@ -76,6 +76,23 @@ final class Studio: ObservableObject {
             }
         }
         status = messages.isEmpty ? nil : messages.joined(separator: " ")
+    }
+
+    func recoverHistory() {
+        guard !historyIsReadable else { return }
+        do {
+            // Re-read first in case the user repaired or replaced the file.
+            if let repaired = try? JSONDecoder().decode([FilmRun].self, from: Data(contentsOf: historyFile)) {
+                runs = repaired
+            } else if FileManager.default.fileExists(atPath: historyFile.path) {
+                let backup = historyFile.deletingLastPathComponent().appendingPathComponent("runs-damaged-\(UUID().uuidString).json")
+                try FileManager.default.moveItem(at: historyFile, to: backup)
+            }
+            historyIsReadable = true
+            status = nil
+        } catch {
+            status = "Could not preserve the damaged history: \(error.localizedDescription)"
+        }
     }
 
     func referenceURL(_ reference: Reference) -> URL? {
