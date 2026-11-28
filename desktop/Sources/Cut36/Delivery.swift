@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 @MainActor
 private final class Delivery: ObservableObject {
     private static var rendersInFlight: [UUID: Task<Void, Error>] = [:]
+    @Published var wideLayout = false
+    @Published var freshMovie: URL?
     @Published var rendering = false
     @Published var movie: URL?
     @Published var notice = ""
@@ -15,8 +17,7 @@ private final class Delivery: ObservableObject {
     private let captionKey: String
 
     init(film: FilmRun) {
-        project = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Cut36/projects/\(film.id.uuidString)")
+        project = Self.projectURL(for: film)
         captionKey = "publication.caption.\(film.id)"
         // Turn a common instructional brief into a viewer-facing caption.
         var topic = film.brief.replacingOccurrences(of: #"(?i)^(show|explain)\s+(how|why)\s+"#, with: "$2 ", options: .regularExpression)
@@ -27,14 +28,23 @@ private final class Delivery: ObservableObject {
 
     var renders: URL { project.appendingPathComponent("renders") }
 
-    func refresh() {
+    static func projectURL(for film: FilmRun) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Cut36/projects/\(film.id.uuidString)")
+    }
+
+    static func latestMovie(in renders: URL) -> URL? {
         let urls = (try? FileManager.default.contentsOfDirectory(at: renders, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey], options: .skipsHiddenFiles)) ?? []
         let videos = urls.filter { ["mp4", "mov", "m4v"].contains($0.pathExtension.lowercased()) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
-        let latest = videos.max { date($0) < date($1) }
+        return videos.max { date($0) < date($1) }
+    }
+
+    func refresh() {
+        let latest = Self.latestMovie(in: renders)
         if latest != movie { movie = latest }
     }
 
-    private func date(_ url: URL) -> Date {
+    private static func date(_ url: URL) -> Date {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }
 
@@ -63,6 +73,7 @@ private final class Delivery: ObservableObject {
                 try await job.value
             }
             refresh()
+            freshMovie = movie
         } catch { notice = error.localizedDescription }
     }
 
@@ -84,7 +95,13 @@ private final class Delivery: ObservableObject {
 struct DeliveryView: View {
     let film: FilmRun
     let autoGenerate: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var delivery: Delivery
+
+    static func hasFinishedCut(_ film: FilmRun) -> Bool {
+        let renders = Delivery.projectURL(for: film).appendingPathComponent("renders")
+        return Delivery.latestMovie(in: renders) != nil
+    }
 
     init(film: FilmRun, autoGenerate: Bool = false) {
         self.autoGenerate = autoGenerate
@@ -102,28 +119,14 @@ struct DeliveryView: View {
                 }.padding(.vertical, 12)
             }
             if let movie = delivery.movie {
-                ReferencePlayer(url: movie).id(movie)
-                Text("Post caption").font(.headline)
-                TextField("Write a caption for your audience", text: $delivery.caption, axis: .vertical)
-                    .lineLimit(2...6).textFieldStyle(.roundedBorder)
-                HStack {
-                    ShareLink(item: movie, message: Text(delivery.caption)) {
-                        Label("Share video", systemImage: "square.and.arrow.up")
-                    }.buttonStyle(.borderedProminent)
-                    Button("Draft on X") {
-                        var parts = URLComponents(string: "https://twitter.com/intent/tweet")
-                        parts?.queryItems = [URLQueryItem(name: "text", value: delivery.caption)]
-                        if let url = parts?.url {
-                            NSWorkspace.shared.activateFileViewerSelecting([movie])
-                            NSWorkspace.shared.open(url)
-                            delivery.notice = "Your caption is in the X draft. Drag the selected video from Finder to attach it."
-                        }
-                    }
-                    Button("Copy caption") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(delivery.caption, forType: .string)
-                        delivery.notice = "Caption copied."
-                    }
+                let layout = delivery.wideLayout
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                layout {
+                    ReferencePlayer(url: movie, autoPlay: delivery.freshMovie == movie && !reduceMotion)
+                        .id(movie)
+                        .onDisappear { delivery.freshMovie = nil }
+                    sharing(movie).frame(maxWidth: delivery.wideLayout ? 300 : .infinity, alignment: .leading)
                 }
             } else {
                 if !delivery.rendering {
@@ -144,10 +147,39 @@ struct DeliveryView: View {
                 }
             }
             if !delivery.notice.isEmpty { Text(delivery.notice).font(.callout) }
-        }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in delivery.refresh() }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 610 } action: { delivery.wideLayout = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in delivery.refresh() }
         .task {
             delivery.refresh()
             if autoGenerate && delivery.movie == nil { await delivery.generate(film) }
+        }
+    }
+
+    private func sharing(_ movie: URL) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Post caption").font(.headline)
+            TextField("Write a caption for your audience", text: $delivery.caption, axis: .vertical)
+                .lineLimit(2...6).textFieldStyle(.roundedBorder)
+            ShareLink(item: movie, message: Text(delivery.caption)) {
+                Label("Share video", systemImage: "square.and.arrow.up")
+            }.buttonStyle(.borderedProminent).controlSize(.large)
+            HStack {
+                Button("Draft on X") {
+                    var parts = URLComponents(string: "https://twitter.com/intent/tweet")
+                    parts?.queryItems = [URLQueryItem(name: "text", value: delivery.caption)]
+                    if let url = parts?.url {
+                        NSWorkspace.shared.activateFileViewerSelecting([movie])
+                        NSWorkspace.shared.open(url)
+                        delivery.notice = "Your caption is in the X draft. Drag the selected video from Finder to attach it."
+                    }
+                }
+                Button("Copy caption") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(delivery.caption, forType: .string)
+                    delivery.notice = "Caption copied."
+                }
+            }
         }
     }
 }
