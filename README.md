@@ -2,9 +2,9 @@
 
 Cut36 is a creative video harness for the **No Slop Allowed** hackathon by 36 Labs and fal. Give one director a brief such as *“Launch my Dalston bakery like a club opening.”* The intended output is a short film, a reference you can play beside it, and a revised cut showing what the crew improved.
 
-**Available today:** the pinned FirstMate fork, a GrokBot director charter, ten downloadable reference films, their measured engagement and edit recipes. The native macOS workspace accepts a brief, finds a curated reference and plays it. Live trend connectors and the automated render loop are planned implementation work. [Vision and milestones](vision.md)
+**Available today.** Enter a brief and make an eight-second portrait motion-graphics study on your Mac. Inspect its curated reference, revise the brief, share an MP4, or send a new brief from a paired phone. The download includes ten credited reference films, their edit recipes and a local H.264 renderer. Live trend discovery, provider-generated footage and autonomous creative critique remain planned. [Vision and milestones](vision.md)
 
-## How a brief becomes a film
+## Production harness roadmap
 
 1. **Describe the idea.** The prompt is enough. Add a song to find examples using that recording, choose a format to find comparable edits, or supply both. A creator can also pin a reference or upload their footage.
 2. **Pick a reference.** The scout distinguishes human-led edits, motion graphics and launch films. It finds comparable examples by creative mechanics and music, then compares available engagement. The demo starts with a labelled curated library.
@@ -21,9 +21,15 @@ curl -fsSL https://github.com/karanmrn/Cut36/releases/latest/download/install.sh
 
 For a manual install, download the ZIP and checksum from [GitHub Releases](https://github.com/karanmrn/Cut36/releases). The source checkout is optional.
 
+## Make and share a first cut
+
+1. Open **New brief**, type your idea, and click **Make first cut**. To inspect the suggested source first, choose **Preview reference**.
+2. Play the result in the screening room. Edit its post caption, then use **Share video** for the Mac share sheet or **Draft on X** for a captioned post draft. Drag the selected MP4 from Finder into the X draft to attach it.
+3. To generate on a phone, choose **Connect phone → Start phone access**. Scan the QR code on the same trusted Wi-Fi and keep Cut36 open on the Mac. The phone browser submits the brief, previews the rendered movie and downloads it. Choose **Stop access** on the Mac to end the session.
+
 ## Run from source
 
-On macOS 14 or newer with Swift 5.9+ installed, run `./desktop/open.sh` from the checkout. Enter a brief, optionally choose a format, and select **Find reference**. Open another film from the sidebar to return to its saved reference. [Desktop design and provider handoffs](desktop/DESIGN.md)
+On macOS 14 or newer with Swift 5.9+ installed, run `./desktop/open.sh` from the checkout. [Desktop design and provider handoffs](desktop/DESIGN.md)
 
 ## Start with the crew
 
