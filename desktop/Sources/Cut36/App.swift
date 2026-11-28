@@ -39,6 +39,7 @@ private enum Desk: String, CaseIterable {
 }
 
 final class Composer: ObservableObject {
+    @Published var autoRenderID: UUID?
     @Published fileprivate var desk = Desk.director
     private let defaults: UserDefaults
     @Published private(set) var revisionID: UUID?
@@ -157,6 +158,8 @@ struct Workspace: View {
                         }
                     }
                 }
+                Divider()
+                PhonePairingButton(studio: studio)
             }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(pine).environment(\.colorScheme, .dark).navigationSplitViewColumnWidth(min: 180, ideal: 216)
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
@@ -169,7 +172,7 @@ struct Workspace: View {
                 if desk != .director {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            Text(desk == .scout ? "Reference library" : "Edit notebook")
+                            Text(desk == .scout ? "Reference library" : "Screening room")
                                 .font(.system(size: 38, weight: .bold)).tracking(-1.5)
                             if desk == .scout {
                                 ForEach(studio.references) { reference in
@@ -181,11 +184,14 @@ struct Workspace: View {
                                 }
                             } else if let film {
                                 Text(film.title).font(.title2.bold())
-                                Text(film.reference.title).foregroundStyle(.secondary)
-                                Divider()
-                                Text(film.reference.recipe).font(.title3).textSelection(.enabled)
-                                Button("Open reference player") { composer.desk = .director }
-                                DeliveryView(film: film).id(film.id)
+                                DeliveryView(film: film, autoGenerate: composer.autoRenderID == film.id).id(film.id)
+                                DisclosureGroup("Reference and editing notes") {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text(film.reference.title).font(.headline)
+                                        Text(film.reference.recipe).textSelection(.enabled)
+                                        Button("Open reference player") { composer.desk = .director }
+                                    }.padding(.vertical, 8)
+                                }
                             } else {
                                 Text("Choose a saved brief to see its edit notes, or find a reference with the director.")
                                 Button("Open director") { composer.desk = .director }
@@ -224,17 +230,17 @@ struct Workspace: View {
                             }
                         }.fixedSize()
                         Spacer()
-                        Button("Finish & share") { composer.desk = .editor }
+                        Button("Open screening room") { composer.desk = .editor }
                         Button("Revise brief") { composer.startRevision(film); studio.currentID = nil }
                             .buttonStyle(.borderedProminent)
                     }.padding(16)
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
-                            Text("Curated library · \(studio.catalogueCount) references").font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text("Film studio  /  Local production").font(.caption.monospaced()).foregroundStyle(.secondary)
                             Text(composer.revisionID == nil ? "What are we making?" : "Revise your brief").font(.system(size: 44, weight: .bold)).tracking(-2)
                             if composer.revisionID == nil {
-                                Text("Describe your video. Cut36 finds a real edit to study and shows how to adapt its shots, pacing and reveal to your idea.")
+                                Text("Start with one idea. Make a motion-graphics cut on this Mac, or explore a reference first.")
                                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                             TextField("Describe your film…", text: $composer.brief, axis: .vertical)
@@ -265,10 +271,11 @@ struct Workspace: View {
                             HStack {
                                 Button(composer.options ? "Hide options" : "Music or format…") { composer.options.toggle() }
                                 Spacer()
-                                Button(original?.usesPinnedReference == true && composer.keepPin ? "Save revision" : "Find reference") {
-                                    studio.create(composer.brief, format: composer.format, music: composer.music, revising: original, keepPin: composer.keepPin)
-                                    if studio.currentID != nil { composer.load(nil) }
-                                }.buttonStyle(.borderedProminent)
+                                Button("Preview reference") { submit(render: false) }
+                                    .disabled(composer.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                Button { submit(render: true) } label: {
+                                    Label("Make first cut", systemImage: "play.fill")
+                                }.buttonStyle(.borderedProminent).controlSize(.large)
                                     .keyboardShortcut(.return, modifiers: .command)
                                     .disabled(composer.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
@@ -302,6 +309,14 @@ struct Workspace: View {
             .background(paper)
         }.tint(signal)
     }
+    private func submit(render: Bool) {
+        studio.create(composer.brief, format: composer.format, music: composer.music, revising: original, keepPin: composer.keepPin)
+        guard let id = studio.currentID else { return }
+        composer.load(nil)
+        composer.autoRenderID = render ? id : nil
+        composer.desk = render ? .editor : .director
+    }
+
     private func dossier(_ film: FilmRun) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Curated reference").font(.caption.monospaced()).foregroundStyle(.secondary)
