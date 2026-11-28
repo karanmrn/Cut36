@@ -8,16 +8,38 @@ struct Cut36App: App {
     var body: some Scene {
         WindowGroup("Cut36") {
             Workspace(studio: studio)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(.light)
                 .frame(minWidth: 800, minHeight: 540)
                 .onAppear { NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true) }
         }.defaultSize(width: 1100, height: 720)
     }
 }
 
-private let signal = Color(red: 1, green: 0.42, blue: 0.28)
+private let signal = Color(red: 0.72, green: 0.21, blue: 0.08)
+private let paper = Color(red: 0.99, green: 0.975, blue: 0.93)
+private let pine = Color(red: 0.045, green: 0.18, blue: 0.16)
+
+private enum Desk: String, CaseIterable {
+    case director = "Director", scout = "Scout", editor = "Editor"
+
+    var symbol: String {
+        switch self {
+        case .director: "camera.aperture"
+        case .scout: "binoculars.fill"
+        case .editor: "scissors"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .director: Color(red: 1, green: 0.67, blue: 0.38)
+        case .scout: Color(red: 0.59, green: 0.87, blue: 0.76)
+        case .editor: Color(red: 0.78, green: 0.70, blue: 1)
+        }
+    }
+}
 
 final class Composer: ObservableObject {
+    @Published fileprivate var desk = Desk.director
     private let defaults: UserDefaults
     @Published private(set) var revisionID: UUID?
     @Published var brief = "" {
@@ -80,6 +102,7 @@ final class Composer: ObservableObject {
 struct Workspace: View {
     @ObservedObject var studio: Studio
     @StateObject private var composer = Composer()
+    private var desk: Desk { composer.desk }
     @FocusState private var editingBrief: Bool
     private var film: FilmRun? { studio.runs.first { $0.id == studio.currentID } }
 
@@ -89,10 +112,24 @@ struct Workspace: View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 8) {
-                    Image(systemName: "viewfinder").foregroundStyle(signal)
+                    Image(systemName: "viewfinder").foregroundStyle(Desk.director.color)
                     Text("Cut36").font(.system(size: 28, weight: .bold)).tracking(-1.4)
                 }
+                HStack(spacing: 8) {
+                    ForEach(Desk.allCases, id: \.self) { role in
+                        Button { composer.desk = role } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: role.symbol).font(.title3.bold())
+                                    .frame(width: 42, height: 38).foregroundStyle(pine)
+                                    .background(role.color, in: RoundedRectangle(cornerRadius: 11))
+                                Text(role.rawValue).font(.caption)
+                                Capsule().fill(desk == role ? role.color : .clear).frame(width: 20, height: 2)
+                            }
+                        }.buttonStyle(.plain).accessibilityAddTraits(desk == role ? .isSelected : [])
+                    }
+                }
                 Button {
+                    composer.desk = .director
                     composer.endRevision()
                     studio.currentID = nil
                 } label: {
@@ -106,7 +143,7 @@ struct Workspace: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(studio.runs) { run in
-                            Button { studio.currentID = run.id } label: {
+                            Button { studio.currentID = run.id; if desk == .scout { composer.desk = .director } } label: {
                                 HStack(spacing: 10) {
                                     Rectangle().fill(studio.currentID == run.id ? signal : .clear).frame(width: 3)
                                     VStack(alignment: .leading, spacing: 4) {
@@ -120,16 +157,41 @@ struct Workspace: View {
                         }
                     }
                 }
-            }.padding(16).navigationSplitViewColumnWidth(min: 180, ideal: 216)
+            }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(pine).environment(\.colorScheme, .dark).navigationSplitViewColumnWidth(min: 180, ideal: 216)
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Label("Creative director", systemImage: "aperture").font(.headline)
+                    Label(desk == .director ? "Creative director" : desk.rawValue, systemImage: desk.symbol).font(.headline)
                     Spacer()
-                    Text(film == nil ? "Brief" : "Reference").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text(desk == .director ? (film == nil ? "Brief" : "Reference") : "Local workspace").font(.caption.monospaced()).foregroundStyle(.secondary)
                 }.padding(.horizontal, 28).padding(.vertical, 14)
                 Divider()
-                if let film {
+                if desk != .director {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text(desk == .scout ? "Reference library" : "Edit notebook")
+                                .font(.system(size: 38, weight: .bold)).tracking(-1.5)
+                            if desk == .scout {
+                                ForEach(studio.references) { reference in
+                                    Divider()
+                                    Text(reference.category).font(.caption.monospaced()).foregroundStyle(signal)
+                                    Text(reference.title).font(.title3.bold())
+                                    Text(reference.essence)
+                                    if let url = URL(string: reference.source) { Link("View original Reel ↗", destination: url) }
+                                }
+                            } else if let film {
+                                Text(film.title).font(.title2.bold())
+                                Text(film.reference.title).foregroundStyle(.secondary)
+                                Divider()
+                                Text(film.reference.recipe).font(.title3).textSelection(.enabled)
+                                Button("Open reference player") { composer.desk = .director }
+                            } else {
+                                Text("Choose a saved brief to see its edit notes, or find a reference with the director.")
+                                Button("Open director") { composer.desk = .director }
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(28)
+                    }
+                } else if let film {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             Text(film.reference.category).font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -176,7 +238,7 @@ struct Workspace: View {
                             TextField("Describe your film…", text: $composer.brief, axis: .vertical)
                                 .focused($editingBrief)
                                 .lineLimit(3...8).textFieldStyle(.plain).font(.title3).padding(16)
-                                .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 4))
+                                .background(.white, in: RoundedRectangle(cornerRadius: 4))
                             if let original, original.usesPinnedReference {
                                 Toggle("Keep pinned Reel · \(original.reference.title)", isOn: $composer.keepPin)
                             }
@@ -235,6 +297,7 @@ struct Workspace: View {
                     }
                 }
             }.frame(maxWidth: .infinity,maxHeight: .infinity,alignment: .topLeading)
+            .background(paper)
         }.tint(signal)
     }
     private func dossier(_ film: FilmRun) -> some View {
