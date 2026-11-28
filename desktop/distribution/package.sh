@@ -1,0 +1,46 @@
+#!/bin/sh
+# Usage: package.sh v0.1.0 /absolute/output/directory
+set -eu
+tag=${1:?Pass a release tag such as v0.1.0}
+output=${2:?Pass an output directory}
+case "$tag" in v[0-9]*) ;; *) exit 2 ;; esac
+case "$tag" in *[!A-Za-z0-9._-]*) exit 2 ;; esac
+desktop=$(cd "$(dirname "$0")/.." && pwd)
+root=$(dirname "$desktop")
+mkdir -p "$output"
+output=$(cd "$output" && pwd)
+scratch=${CUT36_BUILD_DIR:-"$desktop/.build/distribution"}
+build() {
+  swift build --package-path "$desktop" --configuration release --arch arm64 --arch x86_64 --scratch-path "$scratch" "$@"
+}
+build
+bin=$(build --show-bin-path)
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+app="$stage/Cut36.app"
+resources="$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$resources/checkout/references"
+cp "$bin/Cut36" "$app/Contents/MacOS/"
+lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Cut36"
+ditto "$bin/Cut36_Cut36.bundle" "$resources/Cut36_Cut36.bundle"
+cp "$root/references/reel-data.json" "$resources/checkout/references/"
+ditto "$root/references/reels" "$resources/checkout/references/reels"
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>studio.cut36.desktop</string>
+<key>CFBundleName</key><string>Cut36</string>
+<key>CFBundleExecutable</key><string>Cut36</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>${tag#v}</string>
+<key>CFBundleVersion</key><string>${CUT36_BUILD_NUMBER:-1}</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSLocalNetworkUsageDescription</key><string>Connect your phone to the Cut36 studio running on this Mac.</string>
+</dict></plist>
+PLIST
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+ditto -c -k --keepParent "$app" "$output/Cut36-macOS.zip"
+digest=$(shasum -a 256 "$output/Cut36-macOS.zip" | cut -d ' ' -f 1)
+sed -e "s/@RELEASE_TAG@/$tag/g" -e "s/@ZIP_SHA256@/$digest/g" "$desktop/distribution/install.sh" > "$output/install.sh"
+echo "$digest  Cut36-macOS.zip" > "$output/SHA256SUMS"

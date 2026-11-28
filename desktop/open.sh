@@ -15,6 +15,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>studio.cut36.desktop</string>
 <key>CFBundleName</key><string>Cut36</string>
 <key>CFBundleExecutable</key><string>Cut36</string>
+<key>NSLocalNetworkUsageDescription</key><string>Connect your phone to the Cut36 studio running on this Mac.</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 PLIST

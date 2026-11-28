@@ -11,7 +11,17 @@ Cut36 is a creative video harness for the **No Slop Allowed** hackathon by 36 La
 3. **Plan the shots.** The lead hears independent pitches. Jev classifies audience comments so a specific reaction can inform the first draft. The lead maps the chosen pitch onto the reference's timing, framing, captions and reveal.
 4. **Render and revise.** The producer uses fal for missing visuals. The editor assembles footage, graphics and audio with FFmpeg. The critic watches the actual export, names a timecoded issue, and requests a targeted change. The creator can compare the reference, draft and revision.
 
-## Open the desktop prototype
+## Install Cut36 on your Mac
+
+On macOS 14 or newer, run this in Terminal. It downloads the universal Mac app, verifies the archive checksum and bundle signature, installs under `~/Applications`, and opens Cut36. The reference library is included. This is an ad-hoc signed preview build.
+
+~~~sh
+curl -fsSL https://github.com/karanmrn/Cut36/releases/latest/download/install.sh | sh
+~~~
+
+For a manual install, download the ZIP and checksum from [GitHub Releases](https://github.com/karanmrn/Cut36/releases). The source checkout is optional.
+
+## Run from source
 
 On macOS 14 or newer with Swift 5.9+ installed, run `./desktop/open.sh` from the checkout. Enter a brief, optionally choose a format, and select **Find reference**. Open another film from the sidebar to return to its saved reference. [Desktop design and provider handoffs](desktop/DESIGN.md)
 
