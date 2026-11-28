@@ -71,7 +71,15 @@ export function chooseTransitions(shots, { type = 'launch', voiceLed = false } =
  *   transitions[i]  name of the join between shot i and i+1
  *   music           { file, start, volume } | null       sfx: [{ file, at, volume }]
  */
-export async function assembleWithTransitions({ files, durations, transitions, music, sfx = [], outFile, hasVoice = false, fps = 30, signal }) {
+export const FINISHES = {
+  // a touch of contrast, slightly held-back saturation, fine moving grain and a soft vignette: the opposite of the glossy generated look
+  film: 'eq=contrast=1.05:saturation=0.95:gamma=0.985,noise=alls=7:allf=t,vignette=angle=PI/6',
+  // a phone camera: only a breath of grain
+  phone: 'noise=alls=4:allf=t',
+  none: null,
+};
+
+export async function assembleWithTransitions({ files, durations, transitions, music, sfx = [], outFile, hasVoice = false, fps = 30, signal, finish = 'none' }) {
   const t0 = Date.now();
   ensureDir(path.dirname(outFile));
   const n = files.length;
@@ -83,18 +91,21 @@ export async function assembleWithTransitions({ files, durations, transitions, m
   for (let i = 0; i < n; i++) {
     const head = i > 0 && tr[i - 1] ? tr[i - 1].d / 2 : 0, tail = i < n - 1 && tr[i] ? tr[i].d / 2 : 0;
     const pad = head || tail ? `,tpad=start_mode=clone:start_duration=${head.toFixed(4)}:stop_mode=clone:stop_duration=${tail.toFixed(4)}` : '';
-    fc.push(`[${i}:v]fps=${fps},format=yuv420p,setsar=1,trim=duration=${durations[i].toFixed(4)},setpts=PTS-STARTPTS${pad}[v${i}]`);
+    // every stream is put on one timebase: xfade refuses inputs whose timebases differ (concat and fps disagree by default)
+    fc.push(`[${i}:v]fps=${fps},format=yuv420p,setsar=1,trim=duration=${durations[i].toFixed(4)},setpts=PTS-STARTPTS${pad},settb=AVTB[v${i}]`);
   }
   let acc = 'v0', t = durations[0];
   for (let i = 1; i < n; i++) {
     const x = tr[i - 1]; const next = `j${i}`;
-    if (!x) fc.push(`[${acc}][v${i}]concat=n=2:v=1:a=0[${next}]`);
-    else fc.push(`[${acc}][v${i}]xfade=transition=${x.xfade}:duration=${x.d.toFixed(4)}:offset=${Math.max(0, t - x.d / 2).toFixed(4)}[${next}]`);
+    if (!x) fc.push(`[${acc}][v${i}]concat=n=2:v=1:a=0,settb=AVTB[${next}]`);
+    else fc.push(`[${acc}][v${i}]xfade=transition=${x.xfade}:duration=${x.d.toFixed(4)}:offset=${Math.max(0, t - x.d / 2).toFixed(4)},settb=AVTB[${next}]`);
     acc = next; t += durations[i];
   }
-  fc.push(`[${acc}]trim=duration=${total.toFixed(4)},setpts=PTS-STARTPTS,format=yuv420p[vout]`);
+  fc.push(`[${acc}]fps=${fps},trim=duration=${total.toFixed(4)},setpts=PTS-STARTPTS${FINISHES[finish] ? ',' + FINISHES[finish] : ''},format=yuv420p[vout]`);
   // audio: shot audio joined exactly, music under it, effects on top
-  fc.push(`${files.map((_, i) => `[${i}:a]`).join('')}concat=n=${n}:v=0:a=1[voice]`);
+  // each shot's sound is cut or padded to exactly its picture length first: a few milliseconds per join add up to visible lip and caption drift
+  for (let i = 0; i < n; i++) fc.push(`[${i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${durations[i].toFixed(4)},asetpts=PTS-STARTPTS[a${i}]`);
+  fc.push(`${files.map((_, i) => `[a${i}]`).join('')}concat=n=${n}:v=0:a=1[voice]`);
   let mix = ['[voice]']; let idx = n;
   if (music?.file && fs.existsSync(music.file)) {
     args.push('-stream_loop', '-1', '-ss', String(music.start || 0), '-i', music.file);

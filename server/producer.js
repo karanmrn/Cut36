@@ -231,15 +231,24 @@ export async function resolveMusic({ assets, plan, ref, sound, intake, dirs, fal
 export async function beatsFor(file) { try { return await detectBeats(file); } catch { return null; } }
 
 /** Assemble rendered shots into a numbered version; the transition master decides every join. */
-export async function assembleVersion({ shots, files, music, outFile, fps = 30, type = 'launch', voiceLed = false }) {
+export async function assembleVersion({ shots, files, music, outFile, fps = 30, type = 'launch', voiceLed = false, finish = 'none' }) {
   const durations = shots.map((s) => s.dur);
   const duration = round(durations.reduce((a, b) => a + b, 0), 3);
   const hasVoice = shots.some((s) => s.layers.some((l) => l.audio || l.engine === 'voice'));
   const transitions = chooseTransitions(shots, { type, voiceLed: voiceLed || hasVoice });
   shots.forEach((s, i) => { if (i > 0) s.transition = transitions[i - 1]; });
-  const blended = transitions.some((t) => t !== 'cut');
-  return timed('editor.assemble', { shots: files.map((f) => path.basename(f)), transitions, music: music ? { source: music.source, file: path.basename(music.file) } : null, duration, duck_music_under_voice: hasVoice },
-    () => (blended ? assembleWithTransitions({ files, durations, transitions, music: music ? { file: music.file, start: music.start || 0 } : null, outFile, hasVoice, fps }) : assemble({ shots: files, music: music ? { file: music.file, start: music.start || 0 } : null, outFile, duration, hasVoice })),
+  const blended = transitions.some((t) => t !== 'cut') || finish !== 'none';
+  return timed('editor.assemble', { shots: files.map((f) => path.basename(f)), transitions, finish, music: music ? { source: music.source, file: path.basename(music.file) } : null, duration, duck_music_under_voice: hasVoice },
+    async () => {
+      const m = music ? { file: music.file, start: music.start || 0 } : null;
+      if (!blended) return assemble({ shots: files, music: m, outFile, duration, hasVoice });
+      try { return await assembleWithTransitions({ files, durations, transitions, music: m, outFile, hasVoice, fps, finish }); }
+      catch (e) {
+        traceTool('editor.assemble_retry', { reason: String(e.message).slice(0, 200) }, { fallback: 'transitions without the finishing pass, then clean cuts' });
+        try { return await assembleWithTransitions({ files, durations, transitions, music: m, outFile, hasVoice, fps, finish: 'none' }); }
+        catch { shots.forEach((s) => { s.transition = 'cut'; }); return assemble({ shots: files, music: m, outFile, duration, hasVoice }); }
+      }
+    },
     (x) => ({ file: x.file, duration: x.duration, width: x.width, height: x.height, has_audio: x.hasAudio, bytes: x.size }));
 }
 
