@@ -80,6 +80,7 @@ final class Composer: ObservableObject {
 struct Workspace: View {
     @ObservedObject var studio: Studio
     @StateObject private var composer = Composer()
+    @FocusState private var editingBrief: Bool
     private var film: FilmRun? { studio.runs.first { $0.id == studio.currentID } }
 
     private var original: FilmRun? { studio.runs.first { $0.id == composer.revisionID } }
@@ -99,6 +100,9 @@ struct Workspace: View {
                 }.keyboardShortcut("n")
                 Divider()
                 Text("Saved briefs").font(.headline)
+                if studio.runs.isEmpty {
+                    Text("Your references and revisions will appear here.").font(.callout).foregroundStyle(.secondary)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(studio.runs) { run in
@@ -165,7 +169,12 @@ struct Workspace: View {
                         VStack(alignment: .leading, spacing: 22) {
                             Text("Curated library · \(studio.catalogueCount) references").font(.caption.monospaced()).foregroundStyle(.secondary)
                             Text(composer.revisionID == nil ? "What are we making?" : "Revise your brief").font(.system(size: 44, weight: .bold)).tracking(-2)
+                            if composer.revisionID == nil {
+                                Text("Describe your video. Cut36 finds a real edit to study and shows how to adapt its shots, pacing and reveal to your idea.")
+                                    .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
                             TextField("Describe your film…", text: $composer.brief, axis: .vertical)
+                                .focused($editingBrief)
                                 .lineLimit(3...8).textFieldStyle(.plain).font(.title3).padding(16)
                                 .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 4))
                             if let original, original.usesPinnedReference {
@@ -200,6 +209,28 @@ struct Workspace: View {
                                     .disabled(composer.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                             if let error = studio.status { Text(error).foregroundStyle(signal) }
+                            if composer.revisionID == nil && composer.brief.isEmpty && studio.references.contains(where: { $0.id == "DgNncIuxUZg" }) {
+                                Divider()
+                                HStack(alignment: .center, spacing: 16) {
+                                    HStack(spacing: 2) {
+                                        ForEach(0..<3) { index in
+                                            if let url = Bundle.module.url(forResource: "drill-\(index)", withExtension: "jpg"),
+                                               let frame = NSImage(contentsOf: url) {
+                                                Image(nsImage: frame).resizable().scaledToFit().frame(height: 84)
+                                            }
+                                        }
+                                    }.accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text("Try a motion graphics brief").font(.headline)
+                                        Text("Show how a cordless drill works, from the trigger to the gears.")
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Button("Use this brief") {
+                                            composer.brief = "Show how a cordless drill works, from the trigger to the gears."
+                                            editingBrief = true
+                                        }
+                                    }
+                                }
+                            }
                         }.padding(32).frame(maxWidth: 780, alignment: .leading)
                     }
                 }

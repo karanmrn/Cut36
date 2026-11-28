@@ -7,6 +7,7 @@ bin=$(swift build --package-path "$desktop" --show-bin-path)
 app="$desktop/.build/Cut36.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/Cut36" "$app/Contents/MacOS/Cut36"
+cp -R "$bin/Cut36_Cut36.bundle" "$app/Contents/Resources/"
 ln -sfn "$root" "$app/Contents/Resources/checkout"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
