@@ -9,33 +9,40 @@
 </style></head>
 <body><header><b>Cut36</b><span>Phone studio</span></header><main>
 <h1>What are we making?</h1>
-<p>Make an eight-second silent motion poster with your words.</p>
-<form id="form"><label for="brief">On-screen copy · 220-character limit</label><textarea id="brief" maxlength="220" required placeholder="After hours. Fresh bread. Doors open at eight."></textarea><button id="submit" type="submit">Generate cut</button></form>
+<p>Generate a film with fal on your Mac, or make an eight-second silent motion poster locally.</p>
+<form id="form"><label for="brief">Creative brief</label><textarea id="brief" maxlength="4000" required placeholder="After hours. Fresh bread. Doors open at eight."></textarea><button id="submit" type="submit">Generate with fal</button> <button id="poster" type="submit">Make motion poster</button></form>
 <p role="status" aria-live="polite" id="status"></p>
 <section id="result" hidden><hr><h2>Your finished cut</h2><video id="movie" controls playsinline preload="metadata"></video><a class="action" id="download" download="cut36.mp4">Download video</a></section>
 </main><script>
 const el = id => document.getElementById(id)
 const form = el('form'), button = el('submit'), statusLine = el('status')
 const jobKey = location.pathname + 'job'
-let movieURL
+
+let posterURL
 function show(message) { statusLine.textContent = message }
-function unlock() { button.disabled = false; button.textContent = 'Generate cut' }
+function unlock() { button.disabled = el('poster').disabled = false; button.textContent = 'Generate with fal' }
 function remember(id) { try { id ? sessionStorage.setItem(jobKey,id) : sessionStorage.removeItem(jobKey) } catch {} }
 async function waitForMovie(id) {
-  button.disabled = true; button.textContent = 'Rendering…'; show('Your Mac is rendering the cut.')
+  button.disabled = el('poster').disabled = true; button.textContent = 'Rendering…'; show('Your Mac is rendering the cut.')
+  let creative
   while (true) {
     const r = await fetch('jobs/' + encodeURIComponent(id))
+    if (r.status === 503) throw new Error((await r.json()).note)
     if (!r.ok) throw new Error('This render session has ended. Pair with the Mac again.')
     const job = await r.json()
     if (job.state === 'failed') throw new Error(job.note || 'Rendering failed. Try another brief.')
-    if (job.state === 'ready') break
+    if (job.state === 'ready') { creative = job.mode === 'creative'; break }
     await new Promise(resolve => setTimeout(resolve,1200))
   }
-  const r = await fetch('jobs/' + encodeURIComponent(id) + '/movie')
-  if (!r.ok) throw new Error('The video could not be downloaded from your Mac.')
-  const next = URL.createObjectURL(await r.blob())
-  if (movieURL) URL.revokeObjectURL(movieURL)
-  movieURL = next; el('movie').src = next; el('download').href = next
+  const movie = 'jobs/' + encodeURIComponent(id) + '/movie'
+  if (posterURL) URL.revokeObjectURL(posterURL)
+  posterURL = null
+  if (!creative) {
+    const response = await fetch(movie)
+    if (!response.ok) throw new Error('The motion poster could not be downloaded from your Mac.')
+    posterURL = URL.createObjectURL(await response.blob())
+  }
+  el('movie').src = posterURL || movie; el('download').href = posterURL || movie
   el('result').hidden = false; show('Ready to watch.'); unlock()
   el('result').scrollIntoView({block:'nearest'})
 }
@@ -45,10 +52,13 @@ function handleError(e) {
 }
 form.onsubmit = async event => {
   event.preventDefault(); const brief = el('brief').value.trim()
+  const poster = event.submitter === el('poster')
+  if (poster && brief.length > 220) { show('Motion poster copy is limited to 220 characters.'); return }
   if (!brief) { el('brief').focus(); return }
-  button.disabled = true; show('Sending your brief…')
+  button.disabled = el('poster').disabled = true; show('Sending your brief…')
   try {
-    const response = await fetch('jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brief})})
+    const response = await fetch(poster ? 'jobs' : 'creative',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brief})})
+    if (!poster && response.status === 503) throw new Error((await response.json()).note)
     if (!response.ok) throw new Error(response.status === 409 ? 'Another cut is rendering. Try again in a moment.' : response.status === 429 ? 'This session is full. Start a new pairing session on your Mac.' : 'Your Mac could not start this cut. Check the desktop app.')
     const {id} = await response.json(); remember(id); el('result').hidden = true
     await waitForMovie(id)
