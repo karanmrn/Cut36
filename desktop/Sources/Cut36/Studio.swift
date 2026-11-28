@@ -74,8 +74,38 @@ final class Studio: ObservableObject {
                 historyIsReadable = false
                 messages.append("Could not read saved runs at \(historyFile.path). Recover this file to resume saving.")
             }
+        } else {
+            do {
+                let recovered = try projectRuns()
+                if !recovered.isEmpty {
+                    try JSONEncoder().encode(recovered).write(to: historyFile, options: .atomic)
+                    runs = recovered
+                    currentID = runs.first?.id
+                }
+            } catch {
+                historyIsReadable = false
+                messages.append("Could not rebuild saved runs: \(error.localizedDescription)")
+            }
         }
         status = messages.isEmpty ? nil : messages.joined(separator: " ")
+    }
+
+    private func projectRuns() throws -> [FilmRun] {
+        let manager = FileManager.default
+        let projects = historyFile.deletingLastPathComponent().appendingPathComponent("projects")
+        var recovered: [FilmRun] = []
+        var seen = Set<UUID>()
+        if manager.fileExists(atPath: projects.path) {
+            for folder in try manager.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil) {
+                guard let id = UUID(uuidString: folder.lastPathComponent),
+                      let data = try? Data(contentsOf: folder.appendingPathComponent("cut36-brief.json")),
+                      let run = try? JSONDecoder().decode(FilmRun.self, from: data),
+                      run.id == id, seen.insert(id).inserted else { continue }
+                recovered.append(run)
+            }
+        }
+        recovered.sort { $0.createdAt > $1.createdAt }
+        return recovered
     }
 
     func recoverHistory() {
@@ -86,19 +116,7 @@ final class Studio: ObservableObject {
             if let repaired = try? JSONDecoder().decode([FilmRun].self, from: Data(contentsOf: historyFile)) {
                 runs = repaired
             } else {
-                let projects = directory.appendingPathComponent("projects")
-                var recovered: [FilmRun] = []
-                var seen = Set<UUID>()
-                if manager.fileExists(atPath: projects.path) {
-                    for folder in try manager.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil) {
-                        guard let id = UUID(uuidString: folder.lastPathComponent),
-                              let data = try? Data(contentsOf: folder.appendingPathComponent("cut36-brief.json")),
-                              let run = try? JSONDecoder().decode(FilmRun.self, from: data),
-                              run.id == id, seen.insert(id).inserted else { continue }
-                        recovered.append(run)
-                    }
-                }
-                recovered.sort { $0.createdAt > $1.createdAt }
+                let recovered = try projectRuns()
                 if manager.fileExists(atPath: historyFile.path) {
                     let backup = directory.appendingPathComponent("runs-damaged-\(UUID().uuidString).json")
                     try manager.copyItem(at: historyFile, to: backup)
@@ -121,7 +139,7 @@ final class Studio: ObservableObject {
         if runs[index].requestedRender == true { return runs[index] }
         var updated = runs
         updated[index].requestedRender = true
-        try JSONEncoder().encode(updated).write(to: historyFile, options: .atomic)
+        try persist(updated[index], in: updated)
         runs = updated
         return updated[index]
     }
@@ -221,8 +239,7 @@ final class Studio: ObservableObject {
         run.pass = (family.map { $0.pass ?? 1 }.max() ?? 0) + 1
         do {
             let updated = [run] + runs
-            try FileManager.default.createDirectory(at: historyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(updated).write(to: historyFile, options: .atomic)
+            try persist(run, in: updated)
             runs = updated
             currentID = run.id
             status = nil
@@ -230,6 +247,22 @@ final class Studio: ObservableObject {
         } catch {
             status = "Could not save this run: \(error.localizedDescription)"
             return false
+        }
+    }
+
+    private func persist(_ run: FilmRun, in updated: [FilmRun]) throws {
+        let folder = historyFile.deletingLastPathComponent().appendingPathComponent("projects/\(run.id.uuidString)")
+        let manifest = folder.appendingPathComponent("cut36-brief.json")
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let previous = manager.fileExists(atPath: manifest.path) ? try Data(contentsOf: manifest) : nil
+        try JSONEncoder().encode(run).write(to: manifest, options: .atomic)
+        do {
+            try JSONEncoder().encode(updated).write(to: historyFile, options: .atomic)
+        } catch {
+            if let previous { try previous.write(to: manifest, options: .atomic) }
+            else { try manager.removeItem(at: manifest) }
+            throw error
         }
     }
 

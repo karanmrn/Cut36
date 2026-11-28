@@ -51,7 +51,9 @@ private final class Delivery: ObservableObject {
     func prepare(_ film: FilmRun) throws {
         try FileManager.default.createDirectory(at: renders, withIntermediateDirectories: true)
         let file = project.appendingPathComponent("cut36-brief.json")
-        try JSONEncoder().encode(film).write(to: file, options: .atomic)
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try JSONEncoder().encode(film).write(to: file, options: .atomic)
+        }
     }
 
     func generate(_ film: FilmRun) async {
