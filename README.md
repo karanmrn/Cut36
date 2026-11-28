@@ -16,7 +16,7 @@ Cut36 is a creative video harness for the **No Slop Allowed** hackathon by 36 La
 On macOS 14 or newer, run this in Terminal. It downloads the universal Mac app, verifies the archive checksum and bundle signature, installs under `~/Applications`, and opens Cut36. The reference library is included. This is an ad-hoc signed preview build.
 
 ~~~sh
-curl -fsSL https://github.com/karanmrn/Cut36/releases/download/v0.2.0/install.sh | sh
+curl -fsSL https://github.com/karanmrn/Cut36/releases/download/v0.2.1/install.sh | sh
 ~~~
 
 For a manual install, download the ZIP and checksum from [GitHub Releases](https://github.com/karanmrn/Cut36/releases). The source checkout is optional.
